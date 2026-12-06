@@ -268,7 +268,7 @@ export async function recordPayment(billId, data, userId) {
         .filter((payment) => payment.status === 'SUCCEEDED' && payment.billPayerId === payer.id)
         .reduce((sum, payment) => sum + toNumber(payment.amount), 0))
       const payerRemaining = roundMoney(toNumber(payer.allocated) - paidByPayer)
-      if (amount > payerRemaining + 0.01) {
+      if (amount > payerRemaining + 0.001) {
         throw new HttpError(400, `${payer.name} has only ${payerRemaining.toFixed(2)} remaining`)
       }
     }
