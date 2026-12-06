@@ -227,7 +227,6 @@ export default function FinancePage() {
                     >
                       <option value="CASH">Cash</option>
                       <option value="UPI">UPI</option>
-                      <option value="CREDIT_CARD">Credit Card</option>
                     </select>
                     <button className="w-full rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60" disabled={submitting} type="submit">
                       {submitting ? 'Saving…' : 'Save expense'}

@@ -451,7 +451,6 @@ export default function BillsPage() {
                                   >
                                     <option value="CASH">Cash</option>
                                     <option value="UPI">UPI</option>
-                                    <option value="CREDIT_CARD">Credit Card</option>
                                   </select>
                                   <input
                                     aria-label={`${payer.name} payment reference`}

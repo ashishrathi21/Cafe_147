@@ -8,7 +8,7 @@ export const createExpenseSchema = z.object({
   categoryId: z.string().min(1),
   amount: z.coerce.number().positive(),
   description: z.string().trim().min(2).max(200),
-  method: z.enum(['CASH', 'UPI', 'CREDIT_CARD']),
+  method: z.enum(['CASH', 'UPI']),
   spentAt: z.string().datetime().optional(),
 })
 
