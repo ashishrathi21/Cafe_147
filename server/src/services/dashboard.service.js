@@ -1,9 +1,11 @@
 import { prisma } from '../config/database.js'
+import { env } from '../config/env.js'
 import { listProducts } from './catalog.service.js'
 import { computeDaySummary } from './finance.service.js'
+import { getBusinessDate } from '../utils/time.js'
 
 export async function getDashboardOverview() {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = getBusinessDate(new Date(), env.BUSINESS_DAY_CUTOFF_HOUR)
   const [activeSessions, pendingOrders, unpaidBills, lowStockProducts, todaySummary] = await Promise.all([
     prisma.gamingSession.findMany({
       where: { status: 'ACTIVE' },

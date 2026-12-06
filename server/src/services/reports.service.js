@@ -1,39 +1,11 @@
 import XLSX from 'xlsx'
 import { prisma } from '../config/database.js'
+import { env } from '../config/env.js'
 import { HttpError } from '../utils/http-error.js'
 import { roundMoney, toNumber } from '../utils/money.js'
 import { getItemCategoryType } from '../utils/category-type.js'
+import { getBusinessDate, getBusinessPeriodBounds } from '../utils/time.js'
 import { calculateReportSummary, getBillPaymentMethodLabel } from './report-calculations.js'
-
-function periodBounds(period, from, to) {
-  const now = new Date()
-  let start
-  let end = new Date(now)
-  if (period === 'today' || period === 'yesterday') {
-    const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + (period === 'yesterday' ? -1 : 0))
-    start = new Date(target.getFullYear(), target.getMonth(), target.getDate())
-    end = new Date(target.getFullYear(), target.getMonth(), target.getDate(), 23, 59, 59, 999)
-  } else if (period === 'week') {
-    start = new Date(now)
-    start.setDate(now.getDate() - ((now.getDay() + 6) % 7))
-    start.setHours(0, 0, 0, 0)
-  } else if (period === 'month') {
-    start = new Date(now.getFullYear(), now.getMonth(), 1)
-  } else if (period === 'six-months') {
-    start = new Date(now.getFullYear(), now.getMonth() - 5, 1)
-  } else if (period === 'year') {
-    start = new Date(now.getFullYear(), 0, 1)
-  } else if (from && to) {
-    start = new Date(`${from}T00:00:00.000Z`)
-    end = new Date(`${to}T23:59:59.999Z`)
-  } else {
-    throw new HttpError(400, 'Select a report period or custom date range')
-  }
-  if (period !== 'custom' && period !== 'range' && period !== 'today' && period !== 'yesterday') {
-    end.setHours(23, 59, 59, 999)
-  }
-  return { start, end }
-}
 
 function salesDetailRows(bills, categoryFilter) {
   return bills.flatMap((bill) => bill.items
@@ -122,7 +94,18 @@ function closingDetailRows(closings) {
 export async function generateReport({ category, period, from, to, format }) {
   const allowed = ['overall', 'gaming', 'food', 'beverage', 'cigarette', 'other', 'expense', 'payment', 'outstanding', 'inventory', 'closing']
   if (!allowed.includes(category)) throw new HttpError(400, 'Unknown report category')
-  const { start, end } = periodBounds(period, from, to)
+  let reportBounds
+  try {
+    reportBounds = getBusinessPeriodBounds(period || 'custom', {
+      from,
+      to,
+      cutoffHour: env.BUSINESS_DAY_CUTOFF_HOUR,
+    })
+  } catch (error) {
+    if (error instanceof RangeError) throw new HttpError(400, error.message)
+    throw error
+  }
+  const { start, end } = reportBounds
   const dateRange = { gte: start, lte: end }
 
   const [bills, outstandingBills, payments, reversedPayments, expenses, voidBills] = await Promise.all([
@@ -187,6 +170,7 @@ export async function generateReport({ category, period, from, to, format }) {
     expenses,
     outstandingBills,
     period,
+    businessDateForInstant: (date) => getBusinessDate(date, env.BUSINESS_DAY_CUTOFF_HOUR),
   })
   const exceptions = voidAndReversalRows(voidBills, reversedPayments)
   let detailRows
@@ -225,8 +209,12 @@ export async function generateReport({ category, period, from, to, format }) {
       'Payment Status': `${product.stockQuantity} in stock${product.stockQuantity <= product.lowStockThreshold ? ' - LOW STOCK' : ''}`,
     }))
   } else if (category === 'closing') {
+    const closingDateRange = {
+      gte: new Date(`${getBusinessDate(start, env.BUSINESS_DAY_CUTOFF_HOUR)}T00:00:00.000Z`),
+      lte: new Date(`${getBusinessDate(end, env.BUSINESS_DAY_CUTOFF_HOUR)}T00:00:00.000Z`),
+    }
     const closings = await prisma.dayClosing.findMany({
-      where: { businessDate: dateRange },
+      where: { businessDate: closingDateRange },
       include: { closedBy: { select: { name: true } } },
       orderBy: { businessDate: 'asc' },
     })
@@ -248,14 +236,14 @@ export async function generateReport({ category, period, from, to, format }) {
     XLSX.utils.book_append_sheet(csvWorkbook, XLSX.utils.json_to_sheet(csvDetailRows), 'Sales Detail')
     return {
       buffer: XLSX.write(csvWorkbook, { bookType: 'csv', type: 'buffer' }),
-      filename: `cafe147-${category}-${new Date().toISOString().slice(0, 10)}.csv`,
+      filename: `cafe147-${category}-${getBusinessDate(new Date(), env.BUSINESS_DAY_CUTOFF_HOUR)}.csv`,
       mimeType: 'text/csv; charset=utf-8',
     }
   }
 
   return {
     buffer: XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' }),
-    filename: `cafe147-${category}-${new Date().toISOString().slice(0, 10)}.xlsx`,
+    filename: `cafe147-${category}-${getBusinessDate(new Date(), env.BUSINESS_DAY_CUTOFF_HOUR)}.xlsx`,
     mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   }
 }

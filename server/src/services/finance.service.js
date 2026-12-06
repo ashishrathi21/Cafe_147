@@ -1,7 +1,9 @@
 import { prisma } from '../config/database.js'
+import { env } from '../config/env.js'
 import { HttpError } from '../utils/http-error.js'
-import { getDayBounds, roundMoney, toNumber } from '../utils/money.js'
+import { roundMoney, toNumber } from '../utils/money.js'
 import { getItemCategoryType } from '../utils/category-type.js'
+import { getBusinessDayBounds } from '../utils/time.js'
 
 export async function listExpenseCategories() {
   return prisma.expenseCategory.findMany({ orderBy: { name: 'asc' } })
@@ -14,7 +16,7 @@ export async function createExpenseCategory(name) {
 export async function listExpenses({ date } = {}) {
   const where = {}
   if (date) {
-    const { start, end } = getDayBounds(date)
+    const { start, end } = getBusinessDayBounds(date, env.BUSINESS_DAY_CUTOFF_HOUR)
     where.spentAt = { gte: start, lte: end }
   }
 
@@ -63,7 +65,7 @@ export async function updateExpense(id, data, userId) {
 }
 
 export async function computeDaySummary(dateString) {
-  const { start, end, businessDate } = getDayBounds(dateString)
+  const { start, end, businessDate } = getBusinessDayBounds(dateString, env.BUSINESS_DAY_CUTOFF_HOUR)
 
   const [bills, payments, reversedPayments, expenses, existingClosing] = await Promise.all([
     prisma.bill.findMany({
@@ -152,6 +154,7 @@ export async function computeDaySummary(dateString) {
 
   return {
     businessDate: businessDate.toISOString().slice(0, 10),
+    businessDayCutoffHour: env.BUSINESS_DAY_CUTOFF_HOUR,
     gamingSales,
     foodSales,
     beverageSales,
@@ -187,7 +190,7 @@ export async function createDayClosing({ businessDate, actualCashCounted, openin
     throw new HttpError(409, `Day closing for ${businessDate} has already been recorded`)
   }
 
-  const { businessDate: dateRecord } = getDayBounds(businessDate)
+  const { businessDate: dateRecord } = getBusinessDayBounds(businessDate, env.BUSINESS_DAY_CUTOFF_HOUR)
   const normalizedOpeningCash = roundMoney(openingCash)
   const normalizedCashExpected = roundMoney(normalizedOpeningCash + summary.cashCollected - summary.cashExpenses - summary.cashRefunds)
   const cashDifference = roundMoney(actualCashCounted - normalizedCashExpected)

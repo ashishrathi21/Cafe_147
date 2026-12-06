@@ -1,20 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
 import { api, getErrorMessage } from '../auth/api'
 import { formatCurrency, formatDateTime } from '../../lib/format'
 
-function localDateString(date = new Date()) {
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
+function timestampAtBusinessDayStart(date, cutoffHour) {
+  const [year, month, day] = date.split('-').map(Number)
+  return new Date(Date.UTC(year, month - 1, day, cutoffHour + 1) - 330 * 60_000).toISOString()
 }
 
 const EMPTY_FORM = { categoryId: '', amount: '', description: '', method: 'CASH' }
 
 export default function FinancePage() {
   const { user } = useAuth()
-  const [date, setDate] = useState(localDateString)
+  const [date, setDate] = useState('')
   const [summary, setSummary] = useState(null)
   const [expenses, setExpenses] = useState([])
   const [categories, setCategories] = useState([])
@@ -28,8 +26,9 @@ export default function FinancePage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
-  function applyData([summaryRes, expenseRes, categoryRes, closingRes]) {
+  const applyData = useCallback(([summaryRes, expenseRes, categoryRes, closingRes]) => {
     setSummary(summaryRes.data.summary)
+    if (!date) setDate(summaryRes.data.summary.businessDate)
     setExpenses(expenseRes.data.expenses)
     setCategories(categoryRes.data.categories)
     setClosings(closingRes.data.closings)
@@ -37,7 +36,7 @@ export default function FinancePage() {
       ...previous,
       categoryId: previous.categoryId || categoryRes.data.categories[0]?.id || '',
     }))
-  }
+  }, [date])
 
   async function loadData() {
     try {
@@ -78,7 +77,7 @@ export default function FinancePage() {
     return () => {
       active = false
     }
-  }, [date])
+  }, [date, applyData])
 
   async function handleAddExpense(event) {
     event.preventDefault()
@@ -89,7 +88,7 @@ export default function FinancePage() {
       await api.post('/finance/expenses', {
         ...form,
         amount: Number(form.amount),
-        spentAt: new Date(`${date}T${new Date().toTimeString().slice(0, 5)}`).toISOString(),
+        spentAt: timestampAtBusinessDayStart(date, summary.businessDayCutoffHour),
       })
       setForm((previous) => ({ ...previous, amount: '', description: '' }))
       setNotice('Expense recorded.')
@@ -322,7 +321,7 @@ export default function FinancePage() {
                   <tbody className="divide-y divide-slate-100">
                     {closings.map((closing) => (
                       <tr key={closing.id}>
-                        <td className="py-3 pr-4">{new Date(closing.businessDate).toLocaleDateString('en-IN')}</td>
+                        <td className="py-3 pr-4">{String(closing.businessDate).slice(0, 10)}</td>
                         <td className="py-3 pr-4">{formatCurrency(closing.totalSales)}</td>
                         <td className="py-3 pr-4">{formatCurrency(closing.cashExpected)}</td>
                         <td className="py-3 pr-4">{formatCurrency(closing.actualCashCounted)}</td>

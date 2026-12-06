@@ -9,6 +9,7 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(32, 'JWT_SECRET must be at least 32 characters'),
   JWT_EXPIRES_IN: z.string().default('8h'),
   COOKIE_NAME: z.string().min(1).default('cafe147_session'),
+  BUSINESS_DAY_CUTOFF_HOUR: z.coerce.number().int().min(0).max(23).default(0),
 })
 
 const parsed = envSchema.safeParse(process.env)

@@ -27,6 +27,8 @@ Set `DATABASE_URL` to your PostgreSQL connection string, `JWT_SECRET` to a uniqu
 
 If you use Neon, copy the **pooled** connection string from Neon Console → your project → Connect into `DATABASE_URL`. Keep the connection string private. The repo's root `.env.local` is not read by the API; the API uses `server\.env`.
 
+Business dates, reports, and day closing use the `Asia/Kolkata` timezone. Set `BUSINESS_DAY_CUTOFF_HOUR` in `server\.env` to an integer from `0` to `23` (default `0`). For example, set it to `5` to count sales before 05:00 IST toward the previous business date.
+
 Install dependencies, generate the Prisma client, apply migrations, then seed the default catalog and initial administrator:
 
 ```powershell
