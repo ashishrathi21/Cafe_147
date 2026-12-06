@@ -1,0 +1,15 @@
+import { generateReport } from '../services/reports.service.js'
+import { asyncHandler } from '../utils/money.js'
+
+export const downloadReport = asyncHandler(async (req, res) => {
+  const report = await generateReport({
+    category: req.params.category,
+    period: req.query.period,
+    from: req.query.from,
+    to: req.query.to,
+    format: req.query.format || 'xlsx',
+  })
+  res.setHeader('Content-Disposition', `attachment; filename="${report.filename}"`)
+  res.setHeader('Content-Type', report.mimeType)
+  res.send(report.buffer)
+})

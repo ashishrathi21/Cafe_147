@@ -1,0 +1,53 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { api, getErrorMessage } from './api'
+import { AuthContext } from './AuthContext'
+
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  const refreshUser = useCallback(async () => {
+    const response = await api.get('/auth/me')
+    setUser(response.data.user)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    api.get('/auth/me')
+      .then(({ data }) => {
+        if (active) setUser(data.user)
+      })
+      .catch((requestError) => {
+        if (!active) return
+        if (requestError.response?.status !== 401) {
+          setError(getErrorMessage(requestError))
+        }
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const login = useCallback(async (credentials) => {
+    const { data } = await api.post('/auth/login', credentials)
+    setUser(data.user)
+    setError('')
+  }, [])
+
+  const logout = useCallback(async () => {
+    await api.post('/auth/logout')
+    setUser(null)
+  }, [])
+
+  const value = useMemo(
+    () => ({ user, loading, error, login, logout, refreshUser }),
+    [user, loading, error, login, logout, refreshUser],
+  )
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+}
