@@ -92,7 +92,7 @@ export default function ReportsPage() {
 
       <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {categories.map(([key, label]) => (
-          <button key={key} onClick={() => download(key)} disabled={Boolean(downloading)} className="rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm hover:border-amber-400 disabled:opacity-60">
+          <button key={key} onClick={() => download(key)} disabled={Boolean(downloading)} className="rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-sm hover:border-emerald-500 disabled:opacity-60">
             <p className="font-semibold text-slate-900">{label}</p>
             <p className="mt-1 text-sm text-slate-500">{downloading === key ? 'Preparing download…' : `Download ${format.toUpperCase()} report`}</p>
           </button>

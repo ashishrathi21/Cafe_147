@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { api, getErrorMessage } from '../auth/api'
 import { formatCurrency, formatDateTime } from '../../lib/format'
@@ -12,6 +13,7 @@ const EMPTY_FORM = { categoryId: '', amount: '', description: '', method: 'CASH'
 
 export default function FinancePage() {
   const { user } = useAuth()
+  const location = useLocation()
   const [date, setDate] = useState('')
   const [summary, setSummary] = useState(null)
   const [expenses, setExpenses] = useState([])
@@ -79,6 +81,12 @@ export default function FinancePage() {
       active = false
     }
   }, [date, applyData])
+
+  useEffect(() => {
+    if (location.hash === '#day-closing') {
+      document.getElementById('day-closing')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }, [location.hash, summary])
 
   async function handleAddExpense(event) {
     event.preventDefault()
@@ -240,7 +248,7 @@ export default function FinancePage() {
                       <option value="CASH">Cash</option>
                       <option value="UPI">UPI</option>
                     </select>
-                    <button className="w-full rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60" disabled={submitting} type="submit">
+                    <button className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60" disabled={submitting} type="submit">
                       {submitting ? 'Saving…' : 'Save expense'}
                     </button>
                   </>
@@ -308,7 +316,7 @@ export default function FinancePage() {
                 )}
               </div>
 
-              <div className="mt-6 border-t border-slate-100 pt-5">
+              <div className="mt-6 scroll-mt-20 border-t border-slate-100 pt-5" id="day-closing">
                 <h3 className="text-sm font-semibold text-slate-900">Close the day</h3>
                 {summary.existingClosing ? (
                   <p className="mt-2 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">

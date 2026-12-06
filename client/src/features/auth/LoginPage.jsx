@@ -30,7 +30,7 @@ export default function LoginPage() {
     <main className="grid min-h-screen lg:grid-cols-[1fr_1fr]">
       <section className="hidden flex-col justify-between bg-slate-950 p-12 text-white lg:flex">
         <div className="flex items-center gap-3">
-          <div className="grid size-11 place-items-center rounded-xl bg-amber-400 font-black text-slate-950">147</div>
+          <div className="grid size-11 place-items-center rounded-xl bg-emerald-600 font-black text-black">147</div>
           <span className="text-lg font-semibold tracking-wide">CAFE 147</span>
         </div>
         <div className="max-w-lg pb-8">
@@ -46,11 +46,11 @@ export default function LoginPage() {
       <section className="flex items-center justify-center px-6 py-12">
         <div className="w-full max-w-md">
           <div className="mb-10 flex items-center gap-3 lg:hidden">
-            <div className="grid size-10 place-items-center rounded-xl bg-slate-950 font-black text-amber-300">147</div>
+            <div className="grid size-10 place-items-center rounded-xl bg-emerald-600 font-black text-black">147</div>
             <span className="font-semibold tracking-wide text-slate-900">CAFE 147</span>
           </div>
           <div className="mb-8">
-            <div className="mb-5 grid size-12 place-items-center rounded-2xl bg-amber-100 text-amber-800">
+            <div className="mb-5 grid size-12 place-items-center rounded-2xl bg-emerald-100 text-emerald-800">
               <ShieldCheck size={23} strokeWidth={1.8} />
             </div>
             <h2 className="text-3xl font-semibold tracking-tight text-slate-950">Welcome back</h2>
@@ -63,7 +63,7 @@ export default function LoginPage() {
               <input
                 autoComplete="username"
                 autoFocus
-                className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-amber-500 focus:ring-4 focus:ring-amber-100"
+                className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
                 onChange={(event) => setEmail(event.target.value)}
                 placeholder="name@cafe147.com"
                 required
@@ -75,7 +75,7 @@ export default function LoginPage() {
               <span className="mb-2 block text-sm font-medium text-slate-700">Password</span>
               <input
                 autoComplete="current-password"
-                className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-amber-500 focus:ring-4 focus:ring-amber-100"
+                className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100"
                 onChange={(event) => setPassword(event.target.value)}
                 placeholder="Enter your password"
                 required
@@ -87,7 +87,7 @@ export default function LoginPage() {
             {error && <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>}
 
             <button
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 py-3.5 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-3.5 text-sm font-semibold text-white transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
               disabled={submitting}
               type="submit"
             >

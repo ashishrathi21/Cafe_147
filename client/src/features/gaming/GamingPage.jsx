@@ -294,7 +294,7 @@ export default function GamingPage() {
                   Enable after saving
                 </label>
                 <button
-                  className="w-full rounded-lg bg-slate-950 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                  className="w-full rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
                   onClick={() => handleSaveRule(rule)}
                   type="button"
                 >
@@ -419,7 +419,7 @@ export default function GamingPage() {
             ) : null}
 
             <button
-              className="w-full rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
+              className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
               disabled={submitting || !canStartSession}
               type="submit"
             >

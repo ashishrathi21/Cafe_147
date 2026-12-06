@@ -185,7 +185,7 @@ export default function OrdersPage() {
                       </button>
                       <span className="w-6 text-center text-sm font-semibold">{qty}</span>
                       <button
-                        className="grid size-7 place-items-center rounded-lg bg-slate-950 text-white hover:bg-slate-800 disabled:opacity-40"
+                        className="grid size-7 place-items-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40"
                         disabled={qty >= product.stockQuantity}
                         onClick={() => changeQty(product, 1)}
                         type="button"
@@ -242,7 +242,7 @@ export default function OrdersPage() {
               value={customerNote}
             />
             <button
-              className="w-full rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
               disabled={submitting || cartEntries.length === 0}
               type="submit"
             >

@@ -183,7 +183,7 @@ export default function CatalogPage() {
               >
                 {CATEGORY_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
-              <button className="w-full rounded-xl bg-slate-950 px-3.5 py-2 text-sm font-semibold text-white" type="submit">
+              <button className="w-full rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-700" type="submit">
                 Add
               </button>
             </form>
@@ -205,7 +205,7 @@ export default function CatalogPage() {
                     {CATEGORY_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </select>
                   <div className="flex gap-2">
-                    <button className="rounded-lg bg-slate-950 px-3 py-1.5 text-xs font-semibold text-white" type="submit">Save</button>
+                    <button className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700" type="submit">Save</button>
                     <button className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs" onClick={() => setEditingCategoryId(null)} type="button">Cancel</button>
                   </div>
                 </form>
@@ -215,7 +215,7 @@ export default function CatalogPage() {
                     {cat.name} · {cat.type} ({cat._count?.products || 0})
                   </span>
                   <button
-                    className="text-xs font-semibold text-amber-800 hover:underline"
+                    className="text-xs font-semibold text-emerald-700 hover:underline"
                     onClick={() => {
                       setEditingCategoryId(cat.id)
                       setEditingCategory({ name: cat.name, type: cat.type })
@@ -284,7 +284,7 @@ export default function CatalogPage() {
                   />
                   QR Menu
                 </label>
-                <button className="rounded-xl bg-slate-950 px-4 py-2 text-sm font-semibold text-white" type="submit">
+                <button className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700" type="submit">
                   Save
                 </button>
               </div>

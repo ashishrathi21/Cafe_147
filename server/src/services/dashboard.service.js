@@ -2,11 +2,17 @@ import { prisma } from '../config/database.js'
 import { env } from '../config/env.js'
 import { listProducts } from './catalog.service.js'
 import { computeDaySummary } from './finance.service.js'
-import { getBusinessDate } from '../utils/time.js'
+import { buildSalesTrend } from './dashboard-calculations.js'
+import { getBusinessDate, getBusinessDayBounds } from '../utils/time.js'
 
 export async function getDashboardOverview() {
   const today = getBusinessDate(new Date(), env.BUSINESS_DAY_CUTOFF_HOUR)
-  const [activeSessions, pendingOrders, unpaidBills, lowStockProducts, todaySummary] = await Promise.all([
+  const firstTrendDate = new Date(`${today}T00:00:00.000Z`)
+  firstTrendDate.setUTCDate(firstTrendDate.getUTCDate() - 6)
+  const firstTrendDateString = firstTrendDate.toISOString().slice(0, 10)
+  const { start } = getBusinessDayBounds(firstTrendDateString, env.BUSINESS_DAY_CUTOFF_HOUR)
+  const { end } = getBusinessDayBounds(today, env.BUSINESS_DAY_CUTOFF_HOUR)
+  const [activeSessions, pendingOrders, unpaidBills, lowStockProducts, todaySummary, trendItems] = await Promise.all([
     prisma.gamingSession.findMany({
       where: { status: 'ACTIVE' },
       include: { players: true },
@@ -21,6 +27,13 @@ export async function getDashboardOverview() {
     }),
     listProducts({ lowStockOnly: true }),
     computeDaySummary(today),
+    prisma.billItem.findMany({
+      where: {
+        createdAt: { gte: start, lte: end },
+        bill: { is: { status: { not: 'VOID' } } },
+      },
+      select: { createdAt: true, lineTotal: true },
+    }),
   ])
 
   const unpaidBalance = unpaidBills.reduce(
@@ -35,5 +48,6 @@ export async function getDashboardOverview() {
     unpaidBalance,
     lowStockProducts,
     todaySummary,
+    salesTrend: buildSalesTrend(trendItems, today, env.BUSINESS_DAY_CUTOFF_HOUR),
   }
 }

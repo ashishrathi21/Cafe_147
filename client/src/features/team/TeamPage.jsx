@@ -112,7 +112,7 @@ export default function TeamPage() {
           <option value="STAFF">Staff</option>
           <option value="ADMIN">Administrator</option>
         </select>
-        <button className="rounded-xl bg-slate-950 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={submitting} type="submit">
+        <button className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60" disabled={submitting} type="submit">
           {submitting ? 'Creating…' : 'Create account'}
         </button>
       </form>

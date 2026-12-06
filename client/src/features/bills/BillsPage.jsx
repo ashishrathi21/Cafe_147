@@ -249,7 +249,7 @@ export default function BillsPage() {
                   key={bill.id}
                   className={`w-full rounded-xl border p-3.5 text-left transition ${
                     bill.id === selectedId
-                      ? 'border-amber-400 bg-amber-50/60'
+                      ? 'border-emerald-500 bg-emerald-50/60'
                       : 'border-slate-200 hover:bg-slate-50'
                   }`}
                   onClick={() => {
