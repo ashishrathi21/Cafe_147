@@ -84,7 +84,7 @@ export default function BillsPage() {
   const remaining = selectedBill ? Math.max(0, Number(selectedBill.total) - Number(selectedBill.amountPaid)) : 0
   const unassignedTotal = selectedBill
     ? selectedBill.items
-      .filter((item) => !item.billPayerId && item.payerShares.length === 0)
+      .filter((item) => !item.billPayerId && (item.payerShares || []).length === 0)
       .reduce((sum, item) => sum + Number(item.lineTotal), 0)
     : 0
 
@@ -305,10 +305,11 @@ export default function BillsPage() {
                 <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Line Items</h3>
                 <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
                   {selectedBill.items.map((item) => {
-                    const splitNamesForItem = item.payerShares
+                    const payerShares = item.payerShares || []
+                    const splitNamesForItem = payerShares
                       .map((share) => selectedBill.payers.find((payer) => payer.id === share.billPayerId)?.name)
                       .filter(Boolean)
-                    const splitValue = item.payerShares.length ? '__split__' : ''
+                    const splitValue = payerShares.length ? '__split__' : ''
                     return (
                       <div key={item.id} className="space-y-2 px-4 py-3">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
@@ -331,7 +332,7 @@ export default function BillsPage() {
                             value={item.billPayerId || (splitNamesForItem.length ? splitValue : '')}
                           >
                             <option value="">Unassigned</option>
-                            {item.payerShares.length > 0 && (
+                            {payerShares.length > 0 && (
                               <option value="__split__">Split: {splitNamesForItem.join(', ')}</option>
                             )}
                             {selectedBill.payers.map((payer) => (
