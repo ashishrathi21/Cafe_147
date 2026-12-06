@@ -82,8 +82,9 @@ export default function BillsPage() {
 
   const selectedBill = bills.find((b) => b.id === selectedId) || null
   const remaining = selectedBill ? Math.max(0, Number(selectedBill.total) - Number(selectedBill.amountPaid)) : 0
+  const billItems = Array.isArray(selectedBill?.items) ? selectedBill.items : []
   const unassignedTotal = selectedBill
-    ? selectedBill.items
+    ? billItems
       .filter((item) => !item.billPayerId && (item.payerShares || []).length === 0)
       .reduce((sum, item) => sum + Number(item.lineTotal), 0)
     : 0
@@ -304,7 +305,7 @@ export default function BillsPage() {
               <div>
                 <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Line Items</h3>
                 <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
-                  {selectedBill.items.map((item) => {
+                  {billItems.map((item) => {
                     const payerShares = item.payerShares || []
                     const splitNamesForItem = payerShares
                       .map((share) => selectedBill.payers.find((payer) => payer.id === share.billPayerId)?.name)

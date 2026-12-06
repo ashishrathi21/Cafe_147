@@ -118,7 +118,10 @@ export default function FinancePage() {
 
   async function handleCloseDay(event) {
     event.preventDefault()
-    if (!summary) return
+    if (!summary || !hasDayClosingDetails) {
+      setError('Day-closing checks are unavailable. Restart or update the server before closing the day.')
+      return
+    }
     setSubmitting(true)
     setError('')
     setNotice('')
@@ -154,6 +157,12 @@ export default function FinancePage() {
     ['Expenses', summary.totalExpenses],
     ['Expected cash', summary.cashExpected],
   ] : []
+  const outstandingBills = Array.isArray(summary?.outstandingBills) ? summary.outstandingBills : []
+  const endedUnpaidGamingSessions = Array.isArray(summary?.endedUnpaidGamingSessions)
+    ? summary.endedUnpaidGamingSessions
+    : []
+  const hasDayClosingDetails = Array.isArray(summary?.outstandingBills)
+    && Array.isArray(summary?.endedUnpaidGamingSessions)
 
   return (
     <div className="space-y-6">
@@ -274,11 +283,15 @@ export default function FinancePage() {
 
               <div className="mt-6 border-t border-slate-100 pt-5">
                 <h3 className="mb-3 text-sm font-semibold text-slate-900">Outstanding bills · {summary.businessDate}</h3>
-                {summary.outstandingBills.length === 0 ? (
+                {!hasDayClosingDetails ? (
+                  <p role="alert" className="text-sm text-rose-700">
+                    Outstanding-bill data is unavailable from the server. Restart or update the server to view day-closing checks.
+                  </p>
+                ) : outstandingBills.length === 0 ? (
                   <p className="text-sm text-slate-500">No unpaid or partially paid bills created on this business date.</p>
                 ) : (
                   <div className="space-y-2">
-                    {summary.outstandingBills.map((bill) => (
+                    {outstandingBills.map((bill) => (
                       <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3" key={bill.id}>
                         <div className="flex flex-wrap justify-between gap-2 text-sm">
                           <span className="font-semibold text-slate-900">{bill.billNumber} · {bill.status}</span>
@@ -301,15 +314,19 @@ export default function FinancePage() {
                   <p className="mt-2 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">
                     Closed by {summary.existingClosing.closedBy.name}. Counted cash: {formatCurrency(summary.existingClosing.actualCashCounted)}.
                   </p>
+                ) : !hasDayClosingDetails ? (
+                  <p role="alert" className="mt-2 text-sm text-rose-700">
+                    Day closing is disabled because the server is missing required outstanding-bill checks. Restart or update the server.
+                  </p>
                 ) : user?.role !== 'ADMIN' ? (
                   <p className="mt-2 text-sm text-slate-500">An administrator can record the final cash count.</p>
                 ) : (
                   <form className="mt-3 flex flex-wrap gap-2" onSubmit={handleCloseDay}>
-                    {summary.endedUnpaidGamingSessions.length > 0 && (
+                    {endedUnpaidGamingSessions.length > 0 && (
                       <div className="w-full rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
                         <p className="font-semibold">Ended gaming sessions still have unpaid balances:</p>
                         <ul className="mt-2 list-inside list-disc space-y-1 text-xs">
-                          {summary.endedUnpaidGamingSessions.map((session) => (
+                          {endedUnpaidGamingSessions.map((session) => (
                             <li key={session.id}>
                               {session.gameType} · {session.resourceLabel} · {session.billNumber} · {formatCurrency(session.remaining)} due ·
                               {' '}responsible: {session.responsiblePayerNames.join(', ') || session.payerNames.join(', ') || 'Unassigned'}
@@ -352,7 +369,7 @@ export default function FinancePage() {
                     />
                     <button
                       className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
-                      disabled={submitting || (summary.endedUnpaidGamingSessions.length > 0 && closingOverrideReason.trim().length < 3)}
+                      disabled={submitting || (endedUnpaidGamingSessions.length > 0 && closingOverrideReason.trim().length < 3)}
                       type="submit"
                     >
                       Close day
