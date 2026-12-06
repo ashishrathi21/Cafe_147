@@ -1,4 +1,4 @@
-import { createCategory, createProduct, listCategories, listProducts, updateProduct } from '../services/catalog.service.js'
+import { createCategory, createProduct, listCategories, listProducts, updateCategory, updateProduct } from '../services/catalog.service.js'
 import { asyncHandler } from '../utils/money.js'
 
 export const getCategories = asyncHandler(async (req, res) => {
@@ -9,6 +9,11 @@ export const getCategories = asyncHandler(async (req, res) => {
 export const postCategory = asyncHandler(async (req, res) => {
   const category = await createCategory(req.validatedBody)
   res.status(201).json({ category })
+})
+
+export const patchCategory = asyncHandler(async (req, res) => {
+  const category = await updateCategory(req.params.id, req.validatedBody)
+  res.json({ category })
 })
 
 export const getProducts = asyncHandler(async (req, res) => {

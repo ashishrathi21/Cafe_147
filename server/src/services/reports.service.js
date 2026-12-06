@@ -2,6 +2,7 @@ import XLSX from 'xlsx'
 import { prisma } from '../config/database.js'
 import { HttpError } from '../utils/http-error.js'
 import { roundMoney, toNumber } from '../utils/money.js'
+import { getItemCategoryType } from '../utils/category-type.js'
 
 function periodBounds(period, from, to) {
   const now = new Date()
@@ -30,18 +31,15 @@ function periodBounds(period, from, to) {
   return { start, end }
 }
 
-function categoryName(product) {
-  return (product?.category?.name || '').toLowerCase()
-}
-
 function billRows(bills, categoryFilter) {
   return bills.flatMap((bill) => bill.items
     .filter((item) => {
       if (!categoryFilter) return true
-      if (categoryFilter === 'gaming') return item.type === 'GAMING'
-      if (categoryFilter === 'food') return item.type === 'PRODUCT' && !['beverage', 'drink', 'cigarette', 'smoke'].some((word) => categoryName(item.product).includes(word))
-      if (categoryFilter === 'beverage') return item.type === 'PRODUCT' && ['beverage', 'drink'].some((word) => categoryName(item.product).includes(word))
-      if (categoryFilter === 'cigarette') return item.type === 'PRODUCT' && ['cigarette', 'smoke'].some((word) => categoryName(item.product).includes(word))
+      if (categoryFilter === 'gaming') return getItemCategoryType(item) === 'GAMING'
+      if (categoryFilter === 'food') return getItemCategoryType(item) === 'FOOD'
+      if (categoryFilter === 'beverage') return getItemCategoryType(item) === 'BEVERAGE'
+      if (categoryFilter === 'cigarette') return getItemCategoryType(item) === 'CIGARETTE'
+      if (categoryFilter === 'other') return getItemCategoryType(item) === 'OTHER'
       return true
     })
     .map((item) => ({
@@ -58,7 +56,7 @@ function billRows(bills, categoryFilter) {
 }
 
 export async function generateReport({ category, period, from, to, format }) {
-  const allowed = ['overall', 'gaming', 'food', 'beverage', 'cigarette', 'expense', 'payment', 'outstanding', 'inventory', 'closing']
+  const allowed = ['overall', 'gaming', 'food', 'beverage', 'cigarette', 'other', 'expense', 'payment', 'outstanding', 'inventory', 'closing']
   if (!allowed.includes(category)) throw new HttpError(400, 'Unknown report category')
   const { start, end } = periodBounds(period, from, to)
   let rows = []

@@ -10,7 +10,12 @@ const DEMO_PRICING_RULES = [
   { gameType: 'PLAYSTATION', pricingMode: 'TIME_BASED', ratePerInterval: 2.5, billingIntervalMinutes: 1, minimumCharge: 50.0, fixedPrice: null, isDemo: true, isActive: false },
 ]
 
-const DEFAULT_CATEGORIES = ['Food', 'Beverages', 'Cigarettes', 'Snacks']
+const DEFAULT_CATEGORIES = [
+  { name: 'Food', type: 'FOOD' },
+  { name: 'Beverages', type: 'BEVERAGE' },
+  { name: 'Cigarettes', type: 'CIGARETTE' },
+  { name: 'Snacks', type: 'FOOD' },
+]
 
 const DEFAULT_EXPENSE_CATEGORIES = [
   'Inventory Restock',
@@ -39,11 +44,11 @@ async function main() {
   }
 
   const categoryMap = {}
-  for (const name of DEFAULT_CATEGORIES) {
+  for (const { name, type } of DEFAULT_CATEGORIES) {
     const category = await prisma.category.upsert({
       where: { name },
-      update: {},
-      create: { name },
+      update: { type },
+      create: { name, type },
     })
     categoryMap[name] = category.id
   }

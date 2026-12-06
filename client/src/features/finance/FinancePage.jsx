@@ -144,6 +144,7 @@ export default function FinancePage() {
     ['Food', summary.foodSales],
     ['Beverages', summary.beverageSales],
     ['Cigarettes', summary.cigaretteSales],
+    ['Other', summary.otherSales],
     ['Cash collected', summary.cashCollected],
     ['UPI collected', summary.upiCollected],
     ['Credit card collected', summary.cardCollected],

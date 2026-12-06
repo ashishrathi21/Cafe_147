@@ -1,6 +1,7 @@
 import { prisma } from '../config/database.js'
 import { HttpError } from '../utils/http-error.js'
 import { getDayBounds, roundMoney, toNumber } from '../utils/money.js'
+import { getItemCategoryType } from '../utils/category-type.js'
 
 export async function listExpenseCategories() {
   return prisma.expenseCategory.findMany({ orderBy: { name: 'asc' } })
@@ -70,7 +71,7 @@ export async function computeDaySummary(dateString) {
       include: {
         items: {
           include: {
-            product: { include: { category: { select: { name: true } } } },
+            product: { include: { category: { select: { type: true } } } },
           },
         },
       },
@@ -94,6 +95,7 @@ export async function computeDaySummary(dateString) {
   let foodSales = 0
   let beverageSales = 0
   let cigaretteSales = 0
+  let otherSales = 0
   let totalSales = 0
   let outstanding = 0
 
@@ -105,19 +107,17 @@ export async function computeDaySummary(dateString) {
 
     for (const item of bill.items) {
       const amount = toNumber(item.lineTotal)
-      if (item.type === 'GAMING') {
+      const categoryType = getItemCategoryType(item)
+      if (categoryType === 'GAMING') {
         gamingSales = roundMoney(gamingSales + amount)
-      } else if (item.type === 'PRODUCT') {
-        const categoryName = (item.product?.category?.name || '').toLowerCase()
-        if (categoryName.includes('beverage') || categoryName.includes('drink')) {
-          beverageSales = roundMoney(beverageSales + amount)
-        } else if (categoryName.includes('cigarette') || categoryName.includes('smoke')) {
-          cigaretteSales = roundMoney(cigaretteSales + amount)
-        } else {
-          foodSales = roundMoney(foodSales + amount)
-        }
-      } else {
+      } else if (categoryType === 'FOOD') {
         foodSales = roundMoney(foodSales + amount)
+      } else if (categoryType === 'BEVERAGE') {
+        beverageSales = roundMoney(beverageSales + amount)
+      } else if (categoryType === 'CIGARETTE') {
+        cigaretteSales = roundMoney(cigaretteSales + amount)
+      } else {
+        otherSales = roundMoney(otherSales + amount)
       }
     }
   }
@@ -156,6 +156,7 @@ export async function computeDaySummary(dateString) {
     foodSales,
     beverageSales,
     cigaretteSales,
+    otherSales,
     totalSales,
     cashCollected,
     upiCollected,
@@ -198,6 +199,7 @@ export async function createDayClosing({ businessDate, actualCashCounted, openin
       foodSales: summary.foodSales,
       beverageSales: summary.beverageSales,
       cigaretteSales: summary.cigaretteSales,
+      otherSales: summary.otherSales,
       totalSales: summary.totalSales,
       openingCash: normalizedOpeningCash,
       cashCollected: summary.cashCollected,

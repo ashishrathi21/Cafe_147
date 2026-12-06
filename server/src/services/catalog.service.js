@@ -8,8 +8,18 @@ export async function listCategories() {
   })
 }
 
-export async function createCategory({ name }) {
-  return prisma.category.create({ data: { name } })
+export async function createCategory({ name, type }) {
+  return prisma.category.create({ data: { name, type } })
+}
+
+export async function updateCategory(id, { name, type }) {
+  const existing = await prisma.category.findUnique({ where: { id } })
+  if (!existing) throw new HttpError(404, 'Category not found')
+  return prisma.category.update({
+    where: { id },
+    data: { name, type },
+    include: { _count: { select: { products: true } } },
+  })
 }
 
 export async function listProducts({ activeOnly = false, publicOnly = false, lowStockOnly = false } = {}) {
@@ -23,7 +33,7 @@ export async function listProducts({ activeOnly = false, publicOnly = false, low
 
   const products = await prisma.product.findMany({
     where,
-    include: { category: { select: { id: true, name: true } } },
+    include: { category: { select: { id: true, name: true, type: true } } },
     orderBy: [{ category: { name: 'asc' } }, { name: 'asc' }],
   })
 
@@ -46,7 +56,7 @@ export async function createProduct(data) {
       sku: data.sku || null,
       description: data.description || null,
     },
-    include: { category: { select: { id: true, name: true } } },
+    include: { category: { select: { id: true, name: true, type: true } } },
   })
 }
 
@@ -69,7 +79,7 @@ export async function updateProduct(id, data) {
       ...(data.sku !== undefined ? { sku: data.sku || null } : {}),
       ...(data.description !== undefined ? { description: data.description || null } : {}),
     },
-    include: { category: { select: { id: true, name: true } } },
+    include: { category: { select: { id: true, name: true, type: true } } },
     })
 
     if (data.stockQuantity !== undefined && data.stockQuantity !== existing.stockQuantity) {

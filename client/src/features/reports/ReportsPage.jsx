@@ -7,6 +7,7 @@ const categories = [
   ['food', 'Food sales'],
   ['beverage', 'Beverage sales'],
   ['cigarette', 'Cigarette sales'],
+  ['other', 'Other sales'],
   ['expense', 'Expenses'],
   ['payment', 'Payment collections'],
   ['outstanding', 'Outstanding bills'],

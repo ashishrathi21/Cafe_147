@@ -4,6 +4,13 @@ import { useAuth } from '../auth/AuthContext'
 import { api, getErrorMessage } from '../auth/api'
 import { formatCurrency } from '../../lib/format'
 
+const CATEGORY_TYPES = [
+  ['FOOD', 'Food'],
+  ['BEVERAGE', 'Beverage'],
+  ['CIGARETTE', 'Cigarette'],
+  ['OTHER', 'Other'],
+]
+
 function fetchCatalogData() {
   return Promise.all([
     api.get('/catalog/categories'),
@@ -20,7 +27,9 @@ export default function CatalogPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
-  const [newCategory, setNewCategory] = useState('')
+  const [newCategory, setNewCategory] = useState({ name: '', type: 'FOOD' })
+  const [editingCategoryId, setEditingCategoryId] = useState(null)
+  const [editingCategory, setEditingCategory] = useState({ name: '', type: 'OTHER' })
   const [form, setForm] = useState({
     categoryId: '',
     name: '',
@@ -73,12 +82,28 @@ export default function CatalogPage() {
 
   async function handleAddCategory(event) {
     event.preventDefault()
-    if (!newCategory.trim()) return
+    if (!newCategory.name.trim()) return
     setError('')
     try {
-      await api.post('/catalog/categories', { name: newCategory.trim() })
-      setNewCategory('')
+      await api.post('/catalog/categories', { ...newCategory, name: newCategory.name.trim() })
+      setNewCategory({ name: '', type: 'FOOD' })
       setNotice('Category created.')
+      await loadData()
+    } catch (requestError) {
+      setError(getErrorMessage(requestError))
+    }
+  }
+
+  async function handleUpdateCategory(event) {
+    event.preventDefault()
+    setError('')
+    try {
+      await api.patch(`/catalog/categories/${editingCategoryId}`, {
+        ...editingCategory,
+        name: editingCategory.name.trim(),
+      })
+      setEditingCategoryId(null)
+      setNotice('Category updated.')
       await loadData()
     } catch (requestError) {
       setError(getErrorMessage(requestError))
@@ -142,22 +167,64 @@ export default function CatalogPage() {
         <div className="grid gap-6 lg:grid-cols-[1fr_2fr]">
           <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
             <h2 className="mb-3 text-base font-semibold text-slate-900">Categories</h2>
-            <form className="flex gap-2" onSubmit={handleAddCategory}>
+            <form className="space-y-2" onSubmit={handleAddCategory}>
               <input
-                className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                onChange={(e) => setNewCategory(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
+                onChange={(e) => setNewCategory((previous) => ({ ...previous, name: e.target.value }))}
                 placeholder="New category…"
-                value={newCategory}
+                required
+                value={newCategory.name}
               />
-              <button className="rounded-xl bg-slate-950 px-3.5 py-2 text-sm font-semibold text-white" type="submit">
+              <select
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
+                onChange={(e) => setNewCategory((previous) => ({ ...previous, type: e.target.value }))}
+                required
+                value={newCategory.type}
+              >
+                {CATEGORY_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+              <button className="w-full rounded-xl bg-slate-950 px-3.5 py-2 text-sm font-semibold text-white" type="submit">
                 Add
               </button>
             </form>
-            <div className="mt-4 flex flex-wrap gap-2">
-              {categories.map((cat) => (
-                <span key={cat.id} className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700">
-                  {cat.name} ({cat._count?.products || 0})
-                </span>
+            <div className="mt-4 space-y-2">
+              {categories.map((cat) => editingCategoryId === cat.id ? (
+                <form className="grid gap-2 rounded-xl border border-amber-300 bg-amber-50/50 p-2" key={cat.id} onSubmit={handleUpdateCategory}>
+                  <input
+                    className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                    onChange={(e) => setEditingCategory((previous) => ({ ...previous, name: e.target.value }))}
+                    required
+                    value={editingCategory.name}
+                  />
+                  <select
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                    onChange={(e) => setEditingCategory((previous) => ({ ...previous, type: e.target.value }))}
+                    required
+                    value={editingCategory.type}
+                  >
+                    {CATEGORY_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </select>
+                  <div className="flex gap-2">
+                    <button className="rounded-lg bg-slate-950 px-3 py-1.5 text-xs font-semibold text-white" type="submit">Save</button>
+                    <button className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs" onClick={() => setEditingCategoryId(null)} type="button">Cancel</button>
+                  </div>
+                </form>
+              ) : (
+                <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2" key={cat.id}>
+                  <span className="text-xs font-medium text-slate-700">
+                    {cat.name} · {cat.type} ({cat._count?.products || 0})
+                  </span>
+                  <button
+                    className="text-xs font-semibold text-amber-800 hover:underline"
+                    onClick={() => {
+                      setEditingCategoryId(cat.id)
+                      setEditingCategory({ name: cat.name, type: cat.type })
+                    }}
+                    type="button"
+                  >
+                    Edit
+                  </button>
+                </div>
               ))}
             </div>
           </section>
