@@ -1,10 +1,19 @@
 import { prisma } from '../config/database.js'
 import { HttpError } from '../utils/http-error.js'
 import { roundMoney, toNumber } from '../utils/money.js'
+import {
+  calculateEqualPayerShares,
+  calculatePayerAllocations,
+  findPayerAllocationFloorViolations,
+  hasUnassignedBillItems,
+} from './bill-allocation.js'
 
 const billInclude = {
   items: {
-    include: { product: { select: { id: true, name: true, categoryId: true } } },
+    include: {
+      payerShares: true,
+      product: { select: { id: true, name: true, categoryId: true } },
+    },
     orderBy: { createdAt: 'asc' },
   },
   payers: { orderBy: { createdAt: 'asc' } },
@@ -21,12 +30,28 @@ const billInclude = {
   createdBy: { select: { id: true, name: true } },
 }
 
-async function recalculateBillFinancials(tx, billId) {
+export async function recalculateBillFinancials(tx, billId) {
   const bill = await tx.bill.findUnique({
     where: { id: billId },
-    include: { items: true, payments: true },
+    include: { items: { include: { payerShares: true } }, payments: true, payers: true },
   })
   if (!bill) throw new HttpError(404, 'Bill not found')
+
+  const allocations = calculatePayerAllocations(bill.items)
+  const floorViolations = findPayerAllocationFloorViolations(allocations, bill.payers, bill.payments)
+  if (floorViolations.length) {
+    const names = bill.payers
+      .filter((payer) => floorViolations.includes(payer.id))
+      .map((payer) => payer.name)
+    throw new HttpError(400, `Item changes cannot reduce allocations below amounts already paid by ${names.join(', ')}`)
+  }
+
+  await Promise.all(bill.payers.map((payer) =>
+    tx.billPayer.update({
+      where: { id: payer.id },
+      data: { allocated: allocations.get(payer.id) || 0 },
+    }),
+  ))
 
   const subtotal = roundMoney(bill.items.reduce((sum, item) => sum + toNumber(item.lineTotal), 0))
   const total = subtotal
@@ -141,25 +166,71 @@ export async function addBillItem(billId, data) {
 
 export async function setBillPayers(billId, payers) {
   return prisma.$transaction(async (tx) => {
-    const bill = await tx.bill.findUnique({
-      where: { id: billId },
-      include: { payments: true },
-    })
+    const bill = await tx.bill.findUnique({ where: { id: billId }, include: { payers: true } })
     if (!bill) throw new HttpError(404, 'Bill not found')
-    if (bill.payments.some((p) => p.status === 'SUCCEEDED')) {
-      throw new HttpError(400, 'Cannot replace payers after payments have been recorded')
+    if (bill.status === 'VOID') throw new HttpError(400, 'Cannot add payers to a voided bill')
+
+    const existingNames = new Set(bill.payers.map((payer) => payer.name.toLocaleLowerCase()))
+    const newPayers = []
+    for (const payer of payers) {
+      const name = payer.name.trim()
+      const normalizedName = name.toLocaleLowerCase()
+      if (!existingNames.has(normalizedName)) {
+        newPayers.push(name)
+        existingNames.add(normalizedName)
+      }
+    }
+    if (newPayers.length) {
+      await tx.billPayer.createMany({
+        data: newPayers.map((name) => ({ billId, name, allocated: 0 })),
+      })
     }
 
-    await tx.billPayer.deleteMany({ where: { billId } })
-    await tx.billPayer.createMany({
-      data: payers.map((p) => ({
-        billId,
-        name: p.name,
-        allocated: roundMoney(p.allocated),
-      })),
+    return recalculateBillFinancials(tx, billId)
+  })
+}
+
+export async function assignBillItemPayers(billId, itemId, data) {
+  return prisma.$transaction(async (tx) => {
+    const bill = await tx.bill.findUnique({ where: { id: billId } })
+    if (!bill) throw new HttpError(404, 'Bill not found')
+    if (bill.status === 'VOID') throw new HttpError(400, 'Cannot assign items on a voided bill')
+
+    const item = await tx.billItem.findFirst({ where: { id: itemId, billId } })
+    if (!item) throw new HttpError(404, 'Bill item not found')
+
+    const payerIds = data.splitPayerIds || (data.billPayerId ? [data.billPayerId] : [])
+    const uniquePayerIds = [...new Set(payerIds)]
+    if (uniquePayerIds.length !== payerIds.length) {
+      throw new HttpError(400, 'Choose each payer only once')
+    }
+
+    if (uniquePayerIds.length) {
+      const payers = await tx.billPayer.findMany({
+        where: { billId, id: { in: uniquePayerIds } },
+        select: { id: true },
+      })
+      if (payers.length !== uniquePayerIds.length) {
+        throw new HttpError(400, 'One or more selected payers do not belong to this bill')
+      }
+    }
+
+    await tx.billItemPayerShare.deleteMany({ where: { billItemId: itemId } })
+    await tx.billItem.update({
+      where: { id: itemId },
+      data: {
+        billPayerId: uniquePayerIds.length === 1 ? uniquePayerIds[0] : null,
+      },
     })
 
-    return tx.bill.findUnique({ where: { id: billId }, include: billInclude })
+    if (uniquePayerIds.length > 1) {
+      const shares = calculateEqualPayerShares(item.lineTotal, uniquePayerIds)
+      await tx.billItemPayerShare.createMany({
+        data: shares.map((share) => ({ billItemId: itemId, ...share })),
+      })
+    }
+
+    return recalculateBillFinancials(tx, billId)
   })
 }
 
@@ -170,21 +241,49 @@ export async function recordPayment(billId, data, userId) {
       return tx.bill.findUnique({ where: { id: existingKey.billId }, include: billInclude })
     }
 
-    const bill = await tx.bill.findUnique({ where: { id: billId } })
+    const bill = await tx.bill.findUnique({
+      where: { id: billId },
+      include: {
+        items: { include: { payerShares: true } },
+        payers: true,
+        payments: true,
+      },
+    })
     if (!bill) throw new HttpError(404, 'Bill not found')
     if (bill.status === 'VOID') throw new HttpError(400, 'Cannot record payment on a voided bill')
 
     const remaining = roundMoney(toNumber(bill.total) - toNumber(bill.amountPaid))
     if (remaining <= 0) throw new HttpError(400, 'This bill is already fully paid')
-    if (data.amount > remaining + 0.01) {
+    const amount = roundMoney(data.amount)
+    if (amount > remaining + 0.001) {
       throw new HttpError(400, `Payment exceeds remaining balance of ${remaining.toFixed(2)}`)
+    }
+    if (bill.payers.length && !data.billPayerId) {
+      throw new HttpError(400, 'Select a payer for this payment')
+    }
+    if (data.billPayerId) {
+      const payer = bill.payers.find((entry) => entry.id === data.billPayerId)
+      if (!payer) throw new HttpError(400, 'Selected payer does not belong to this bill')
+      const paidByPayer = roundMoney(bill.payments
+        .filter((payment) => payment.status === 'SUCCEEDED' && payment.billPayerId === payer.id)
+        .reduce((sum, payment) => sum + toNumber(payment.amount), 0))
+      const payerRemaining = roundMoney(toNumber(payer.allocated) - paidByPayer)
+      if (amount > payerRemaining + 0.01) {
+        throw new HttpError(400, `${payer.name} has only ${payerRemaining.toFixed(2)} remaining`)
+      }
+    }
+    if (
+      amount >= remaining &&
+      hasUnassignedBillItems(bill.items)
+    ) {
+      throw new HttpError(400, 'Assign all bill items to payers before fully paying this bill')
     }
 
     await tx.payment.create({
       data: {
         billId,
         billPayerId: data.billPayerId || null,
-        amount: roundMoney(data.amount),
+        amount,
         method: data.method,
         idempotencyKey: data.idempotencyKey,
         reference: data.reference || null,

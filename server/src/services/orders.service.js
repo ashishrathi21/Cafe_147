@@ -1,6 +1,7 @@
 import { prisma } from '../config/database.js'
 import { HttpError } from '../utils/http-error.js'
 import { generateReferenceCode, roundMoney, toNumber } from '../utils/money.js'
+import { recalculateBillFinancials } from './bills.service.js'
 
 const orderInclude = {
   items: true,
@@ -74,7 +75,7 @@ async function createBillForOrder(tx, order, lines, total, source, userId) {
     })
   }
 
-  return tx.bill.create({
+  const bill = await tx.bill.create({
     data: {
       billNumber: generateReferenceCode('BILL'),
       source,
@@ -84,21 +85,31 @@ async function createBillForOrder(tx, order, lines, total, source, userId) {
       total,
       amountPaid: 0,
       createdById: userId,
-      items: {
-        create: lines.map((line) => ({
-          type: 'PRODUCT',
-          productId: line.productId,
-          description: line.productName,
-          quantity: line.quantity,
-          unitPrice: line.unitPrice,
-          lineTotal: line.lineTotal,
-        })),
-      },
+      items: { create: lines.map((line) => ({
+        type: 'PRODUCT',
+        productId: line.productId,
+        description: line.productName,
+        quantity: line.quantity,
+        unitPrice: line.unitPrice,
+        lineTotal: line.lineTotal,
+      })) },
       payers: {
-        create: { name: order.reference || 'Walk-in Customer', allocated: total },
+        create: { name: order.reference || 'Walk-in Customer', allocated: 0 },
       },
     },
   })
+
+  const payer = await tx.billPayer.findFirst({
+    where: { billId: bill.id },
+    select: { id: true },
+  })
+  if (!payer) throw new HttpError(500, 'Could not create the counter sale payer')
+  await tx.billItem.updateMany({
+    where: { billId: bill.id },
+    data: { billPayerId: payer.id },
+  })
+
+  return recalculateBillFinancials(tx, bill.id)
 }
 
 export async function createPublicOrder(data) {

@@ -1,4 +1,4 @@
-import { addBillItem, getBillById, listBills, recordPayment, reversePayment, setBillPayers, voidBill } from '../services/bills.service.js'
+import { addBillItem, assignBillItemPayers, getBillById, listBills, recordPayment, reversePayment, setBillPayers, voidBill } from '../services/bills.service.js'
 import { asyncHandler } from '../utils/money.js'
 
 export const getBills = asyncHandler(async (req, res) => {
@@ -18,6 +18,11 @@ export const postBillItem = asyncHandler(async (req, res) => {
 
 export const putBillPayers = asyncHandler(async (req, res) => {
   const bill = await setBillPayers(req.params.id, req.validatedBody.payers)
+  res.json({ bill })
+})
+
+export const putBillItemPayers = asyncHandler(async (req, res) => {
+  const bill = await assignBillItemPayers(req.params.id, req.params.itemId, req.validatedBody)
   res.json({ bill })
 })
 

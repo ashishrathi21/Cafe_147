@@ -461,12 +461,20 @@ export default function GamingPage() {
                       <p className="text-sm font-semibold text-emerald-700">{formatPricingSnapshot(session)}</p>
                     </div>
                     <div className="mt-4 flex gap-2">
+                      {session.bill && (
+                        <Link
+                          className="flex flex-1 items-center justify-center rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          to={`/bills?bill=${session.bill.id}`}
+                        >
+                          Add food to bill
+                        </Link>
+                      )}
                       <button
                         className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
                         onClick={() => openEndModal(session)}
                         type="button"
                       >
-                        <Square size={13} /> End & Bill
+                        <Square size={13} /> End Session
                       </button>
                       <button
                         className="inline-flex items-center justify-center rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-rose-50 hover:text-rose-700"
@@ -590,7 +598,7 @@ export default function GamingPage() {
                 onClick={confirmEndSession}
                 type="button"
               >
-                {submitting ? 'Generating bill…' : 'Confirm & Create Bill'}
+                {submitting ? 'Ending session…' : 'Confirm & Add Game Charge'}
               </button>
             </div>
           </div>

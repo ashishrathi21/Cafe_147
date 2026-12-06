@@ -11,9 +11,13 @@ export const addBillItemSchema = z.object({
 export const setBillPayersSchema = z.object({
   payers: z.array(z.object({
     name: z.string().trim().min(1).max(60),
-    allocated: z.coerce.number().min(0),
   })).min(1),
 })
+
+export const assignBillItemPayersSchema = z.union([
+  z.object({ billPayerId: z.string().min(1).nullable() }).strict(),
+  z.object({ splitPayerIds: z.array(z.string().min(1)).min(2) }).strict(),
+])
 
 export const recordPaymentSchema = z.object({
   amount: z.coerce.number().positive(),

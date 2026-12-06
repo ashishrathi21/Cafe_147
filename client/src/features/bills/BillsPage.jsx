@@ -1,5 +1,6 @@
 import { Banknote, Plus, Receipt, RotateCcw, Split, Ban } from 'lucide-react'
 import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { api, getErrorMessage } from '../auth/api'
 import { formatCurrency, formatDateTime, newIdempotencyKey, statusBadgeClass } from '../../lib/format'
@@ -14,6 +15,8 @@ function fetchBillsData(statusFilter) {
 
 export default function BillsPage() {
   const { user } = useAuth()
+  const [searchParams] = useSearchParams()
+  const requestedBillId = searchParams.get('bill')
   const [bills, setBills] = useState([])
   const [products, setProducts] = useState([])
   const [selectedId, setSelectedId] = useState(null)
@@ -22,15 +25,13 @@ export default function BillsPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
-  const [payAmount, setPayAmount] = useState('')
-  const [payMethod, setPayMethod] = useState('CASH')
-  const [payPayerId, setPayPayerId] = useState()
-  const [payReference, setPayReference] = useState('')
+  const [payerPaymentForms, setPayerPaymentForms] = useState({})
 
   const [addProductId, setAddProductId] = useState('')
   const [addQty, setAddQty] = useState(1)
 
   const [splitNames, setSplitNames] = useState('')
+  const [itemSplitSelections, setItemSplitSelections] = useState({})
 
   async function loadData(keepSelected = true) {
     try {
@@ -41,9 +42,9 @@ export default function BillsPage() {
         setAddProductId((previous) => previous || prodRes.data.products[0].id)
       }
       if (!keepSelected || !billsRes.data.bills.some((b) => b.id === selectedId)) {
-        setSelectedId(billsRes.data.bills[0]?.id || null)
-        setPayAmount('')
-        setPayPayerId(undefined)
+        const preferredBill = billsRes.data.bills.find((bill) => bill.id === requestedBillId)
+        setSelectedId(preferredBill?.id || billsRes.data.bills[0]?.id || null)
+        setPayerPaymentForms({})
       }
       setError('')
     } catch (requestError) {
@@ -63,9 +64,9 @@ export default function BillsPage() {
         if (prodRes.data.products.length) {
           setAddProductId((previous) => previous || prodRes.data.products[0].id)
         }
-        setSelectedId(billsRes.data.bills[0]?.id || null)
-        setPayAmount('')
-        setPayPayerId(undefined)
+        const preferredBill = billsRes.data.bills.find((bill) => bill.id === requestedBillId)
+        setSelectedId(preferredBill?.id || billsRes.data.bills[0]?.id || null)
+        setPayerPaymentForms({})
         setError('')
       })
       .catch((requestError) => {
@@ -77,30 +78,38 @@ export default function BillsPage() {
     return () => {
       active = false
     }
-  }, [statusFilter])
+  }, [statusFilter, requestedBillId])
 
   const selectedBill = bills.find((b) => b.id === selectedId) || null
   const remaining = selectedBill ? Math.max(0, Number(selectedBill.total) - Number(selectedBill.amountPaid)) : 0
-  const paymentPayerId = payPayerId === undefined
-    ? selectedBill?.payers[0]?.id || ''
-    : payPayerId
+  const unassignedTotal = selectedBill
+    ? selectedBill.items
+      .filter((item) => !item.billPayerId && item.payerShares.length === 0)
+      .reduce((sum, item) => sum + Number(item.lineTotal), 0)
+    : 0
 
-  async function handleRecordPayment(event) {
+  async function handleRecordPayment(event, payer) {
     event.preventDefault()
     if (!selectedBill) return
     setError('')
     setNotice('')
+    const form = payerPaymentForms[payer.id] || {}
+    const payerPaid = selectedBill.payments
+      .filter((payment) => payment.status === 'SUCCEEDED' && payment.billPayerId === payer.id)
+      .reduce((sum, payment) => sum + Number(payment.amount), 0)
+    const payerRemaining = Math.max(0, Number(payer.allocated) - payerPaid)
+    const amount = Number(form.amount || payerRemaining.toFixed(2))
+    const method = form.method || 'CASH'
     try {
       const res = await api.post(`/bills/${selectedBill.id}/payments`, {
-        amount: Number(payAmount || remaining.toFixed(2)),
-        method: payMethod,
-        billPayerId: paymentPayerId || null,
-        reference: payReference || null,
+        amount,
+        method,
+        billPayerId: payer.id,
+        reference: form.reference || null,
         idempotencyKey: newIdempotencyKey(),
       })
-      setPayAmount('')
-      setPayReference('')
-      setNotice(`Recorded ${payMethod} payment on ${res.data.bill.billNumber}.`)
+      setPayerPaymentForms((previous) => ({ ...previous, [payer.id]: {} }))
+      setNotice(`Recorded ${method} payment for ${payer.name} on ${res.data.bill.billNumber}.`)
       await loadData(true)
     } catch (requestError) {
       setError(getErrorMessage(requestError))
@@ -135,18 +144,41 @@ export default function BillsPage() {
       .filter(Boolean)
     if (names.length === 0) return
 
-    const total = Number(selectedBill.total)
-    const share = Math.round((total / names.length) * 100) / 100
-    const payers = names.map((name, idx) => ({
-      name,
-      allocated: idx === names.length - 1 ? Math.round((total - share * (names.length - 1)) * 100) / 100 : share,
-    }))
-
     setError('')
     try {
-      await api.put(`/bills/${selectedBill.id}/payers`, { payers })
+      await api.put(`/bills/${selectedBill.id}/payers`, { payers: names.map((name) => ({ name })) })
       setSplitNames('')
-      setNotice('Updated bill split.')
+      setNotice('Added bill payers. Assign items to calculate each payer’s share.')
+      await loadData(true)
+    } catch (requestError) {
+      setError(getErrorMessage(requestError))
+    }
+  }
+
+  async function handleAssignItem(itemId, billPayerId) {
+    if (!selectedBill) return
+    setError('')
+    try {
+      await api.put(`/bills/${selectedBill.id}/items/${itemId}/payer`, { billPayerId: billPayerId || null })
+      setNotice(billPayerId ? 'Item assigned to payer.' : 'Item moved to Unassigned.')
+      await loadData(true)
+    } catch (requestError) {
+      setError(getErrorMessage(requestError))
+    }
+  }
+
+  async function handleSplitItem(itemId) {
+    if (!selectedBill) return
+    const splitPayerIds = itemSplitSelections[itemId] || []
+    if (splitPayerIds.length < 2) {
+      setError('Choose at least two payers to split this item.')
+      return
+    }
+    setError('')
+    try {
+      await api.put(`/bills/${selectedBill.id}/items/${itemId}/payer`, { splitPayerIds })
+      setNotice('Item split equally between selected payers.')
+      setItemSplitSelections((previous) => ({ ...previous, [itemId]: [] }))
       await loadData(true)
     } catch (requestError) {
       setError(getErrorMessage(requestError))
@@ -184,7 +216,7 @@ export default function BillsPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-950">Bills & Payments</h1>
-          <p className="text-sm text-slate-500">Add cafe items to gaming bills, split payers, and collect Cash, UPI, or Credit Card</p>
+          <p className="text-sm text-slate-500">Add cafe items to gaming bills, assign each item, and collect split payments</p>
         </div>
         <select
           className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm"
@@ -221,8 +253,7 @@ export default function BillsPage() {
                   }`}
                   onClick={() => {
                     setSelectedId(bill.id)
-                    setPayAmount('')
-                    setPayPayerId(undefined)
+                    setPayerPaymentForms({})
                   }}
                   type="button"
                 >
@@ -273,17 +304,68 @@ export default function BillsPage() {
               <div>
                 <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-500">Line Items</h3>
                 <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
-                  {selectedBill.items.map((item) => (
-                    <div key={item.id} className="flex items-center justify-between px-4 py-2.5 text-sm">
-                      <div>
-                        <span className="font-medium text-slate-900">{item.description}</span>
-                        <span className="ml-2 text-xs text-slate-500">
-                          ({Number(item.quantity)} × {formatCurrency(item.unitPrice)})
-                        </span>
+                  {selectedBill.items.map((item) => {
+                    const splitNamesForItem = item.payerShares
+                      .map((share) => selectedBill.payers.find((payer) => payer.id === share.billPayerId)?.name)
+                      .filter(Boolean)
+                    const splitValue = item.payerShares.length ? '__split__' : ''
+                    return (
+                      <div key={item.id} className="space-y-2 px-4 py-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                          <div>
+                            <span className="font-medium text-slate-900">{item.description}</span>
+                            <span className="ml-2 text-xs text-slate-500">
+                              ({Number(item.quantity)} × {formatCurrency(item.unitPrice)})
+                            </span>
+                          </div>
+                          <span className="font-semibold text-slate-900">{formatCurrency(item.lineTotal)}</span>
+                        </div>
+                        <div className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                          <select
+                            aria-label={`Payer for ${item.description}`}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                            disabled={selectedBill.status === 'VOID'}
+                            onChange={(event) => {
+                              if (event.target.value !== '__split__') handleAssignItem(item.id, event.target.value)
+                            }}
+                            value={item.billPayerId || (splitNamesForItem.length ? splitValue : '')}
+                          >
+                            <option value="">Unassigned</option>
+                            {item.payerShares.length > 0 && (
+                              <option value="__split__">Split: {splitNamesForItem.join(', ')}</option>
+                            )}
+                            {selectedBill.payers.map((payer) => (
+                              <option key={payer.id} value={payer.id}>{payer.name}</option>
+                            ))}
+                          </select>
+                          <select
+                            aria-label={`Choose equal-split payers for ${item.description}`}
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                            disabled={selectedBill.status === 'VOID' || selectedBill.payers.length < 2}
+                            multiple
+                            onChange={(event) => setItemSplitSelections((previous) => ({
+                              ...previous,
+                              [item.id]: [...event.target.selectedOptions].map((option) => option.value),
+                            }))}
+                            size={Math.min(3, Math.max(2, selectedBill.payers.length))}
+                            value={itemSplitSelections[item.id] || []}
+                          >
+                            {selectedBill.payers.map((payer) => (
+                              <option key={payer.id} value={payer.id}>{payer.name}</option>
+                            ))}
+                          </select>
+                          <button
+                            className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-50"
+                            disabled={selectedBill.status === 'VOID' || selectedBill.payers.length < 2}
+                            onClick={() => handleSplitItem(item.id)}
+                            type="button"
+                          >
+                            Split equally
+                          </button>
+                        </div>
                       </div>
-                      <span className="font-semibold text-slate-900">{formatCurrency(item.lineTotal)}</span>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
 
                 {selectedBill.status !== 'VOID' && (
@@ -321,27 +403,94 @@ export default function BillsPage() {
                   <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
                     <Split size={14} /> Bill Payers
                   </h3>
+                  <p className="mb-2 text-xs text-slate-500">Payer subtotals are calculated from assigned items.</p>
                   <div className="space-y-1.5">
                     {selectedBill.payers.map((payer) => (
-                      <div key={payer.id} className="flex justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm">
-                        <span className="font-medium text-slate-800">{payer.name}</span>
-                        <span className="text-slate-600">{formatCurrency(payer.allocated)}</span>
+                      <div key={payer.id} className="rounded-lg bg-slate-50 px-3 py-2.5 text-sm">
+                        {(() => {
+                          const paid = selectedBill.payments
+                            .filter((payment) => payment.status === 'SUCCEEDED' && payment.billPayerId === payer.id)
+                            .reduce((sum, payment) => sum + Number(payment.amount), 0)
+                          const payerRemaining = Math.max(0, Number(payer.allocated) - paid)
+                          const form = payerPaymentForms[payer.id] || {}
+                          return (
+                            <>
+                              <div className="flex justify-between gap-3">
+                                <span className="font-medium text-slate-800">{payer.name}</span>
+                                <span className="text-right text-slate-600">
+                                  Subtotal {formatCurrency(payer.allocated)} · Paid {formatCurrency(paid)} · Remaining {formatCurrency(payerRemaining)}
+                                </span>
+                              </div>
+                              {payerRemaining > 0 && remaining > 0 && selectedBill.status !== 'VOID' && (
+                                <form
+                                  className="mt-2 grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]"
+                                  onSubmit={(event) => handleRecordPayment(event, payer)}
+                                >
+                                  <input
+                                    aria-label={`${payer.name} payment amount`}
+                                    className="min-w-0 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                                    max={Math.min(payerRemaining, remaining)}
+                                    min="0.01"
+                                    onChange={(event) => setPayerPaymentForms((previous) => ({
+                                      ...previous,
+                                      [payer.id]: { ...previous[payer.id], amount: event.target.value },
+                                    }))}
+                                    required
+                                    step="0.01"
+                                    type="number"
+                                    value={form.amount === undefined ? payerRemaining.toFixed(2) : form.amount}
+                                  />
+                                  <select
+                                    aria-label={`${payer.name} payment method`}
+                                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                                    onChange={(event) => setPayerPaymentForms((previous) => ({
+                                      ...previous,
+                                      [payer.id]: { ...previous[payer.id], method: event.target.value },
+                                    }))}
+                                    value={form.method || 'CASH'}
+                                  >
+                                    <option value="CASH">Cash</option>
+                                    <option value="UPI">UPI</option>
+                                    <option value="CREDIT_CARD">Credit Card</option>
+                                  </select>
+                                  <input
+                                    aria-label={`${payer.name} payment reference`}
+                                    className="min-w-0 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                                    onChange={(event) => setPayerPaymentForms((previous) => ({
+                                      ...previous,
+                                      [payer.id]: { ...previous[payer.id], reference: event.target.value },
+                                    }))}
+                                    placeholder="UPI ref / note"
+                                    value={form.reference || ''}
+                                  />
+                                  <button
+                                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                                    type="submit"
+                                  >
+                                    Pay
+                                  </button>
+                                </form>
+                              )}
+                            </>
+                          )
+                        })()}
                       </div>
                     ))}
                   </div>
-                  {Number(selectedBill.amountPaid) === 0 && selectedBill.status !== 'VOID' && (
+                  {selectedBill.status !== 'VOID' && (
                     <form className="mt-2.5 flex gap-2" onSubmit={handleSplitPayers}>
                       <input
                         className="flex-1 rounded-xl border border-slate-200 px-3 py-1.5 text-xs"
                         onChange={(e) => setSplitNames(e.target.value)}
-                        placeholder="Split evenly: Rahul, Aman, Kabir"
+                        placeholder="Add payers: Rahul, Amit, Karan"
+                        aria-label="Add bill payers"
                         value={splitNames}
                       />
                       <button
                         className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                         type="submit"
                       >
-                        Split
+                        Add payers
                       </button>
                     </form>
                   )}
@@ -349,61 +498,22 @@ export default function BillsPage() {
 
                 <div>
                   <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500">
-                    <Banknote size={14} /> Collect Payment
+                    <Banknote size={14} /> Bill Balance
                   </h3>
-                  {remaining <= 0 || selectedBill.status === 'VOID' ? (
-                    <p className="rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">
-                      {selectedBill.status === 'VOID' ? 'This bill is voided.' : 'Bill is settled in full.'}
-                    </p>
-                  ) : (
-                    <form className="space-y-2.5" onSubmit={handleRecordPayment}>
-                      <div className="grid grid-cols-2 gap-2">
-                        <input
-                          className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                          max={remaining}
-                          min="1"
-                          onChange={(e) => setPayAmount(e.target.value)}
-                          required
-                          step="0.01"
-                          type="number"
-                          value={payAmount || (remaining > 0 ? remaining.toFixed(2) : '')}
-                        />
-                        <select
-                          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                          onChange={(e) => setPayMethod(e.target.value)}
-                          value={payMethod}
-                        >
-                          <option value="CASH">Cash</option>
-                          <option value="UPI">UPI</option>
-                          <option value="CREDIT_CARD">Credit Card</option>
-                        </select>
-                      </div>
-                      {selectedBill.payers.length > 0 && (
-                        <select
-                          className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                          onChange={(e) => setPayPayerId(e.target.value)}
-                          value={paymentPayerId}
-                        >
-                          <option value="">Any / Unassigned payer</option>
-                          {selectedBill.payers.map((p) => (
-                            <option key={p.id} value={p.id}>{p.name}</option>
-                          ))}
-                        </select>
-                      )}
-                      <input
-                        className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                        onChange={(e) => setPayReference(e.target.value)}
-                        placeholder="UPI Ref / Note (optional)"
-                        value={payReference}
-                      />
-                      <button
-                        className="w-full rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
-                        type="submit"
-                      >
-                        Record {payMethod} Payment
-                      </button>
-                    </form>
-                  )}
+                  <div className="space-y-2 rounded-xl bg-slate-50 p-4 text-sm">
+                    <div className="flex justify-between"><span>Total bill</span><strong>{formatCurrency(selectedBill.total)}</strong></div>
+                    <div className="flex justify-between"><span>Paid so far</span><strong>{formatCurrency(selectedBill.amountPaid)}</strong></div>
+                    <div className="flex justify-between border-t border-slate-200 pt-2 text-base">
+                      <span>Whole-bill remaining</span><strong>{formatCurrency(remaining)}</strong>
+                    </div>
+                    {unassignedTotal > 0 && (
+                      <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">
+                        Unassigned items: {formatCurrency(unassignedTotal)}. Assign them before the bill can be fully paid.
+                      </p>
+                    )}
+                    {selectedBill.status === 'VOID' && <p className="text-rose-700">This bill is voided.</p>}
+                    {remaining === 0 && selectedBill.status !== 'VOID' && <p className="text-emerald-700">Bill is settled in full.</p>}
+                  </div>
                 </div>
               </div>
 

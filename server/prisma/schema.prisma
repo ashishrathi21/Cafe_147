@@ -198,11 +198,13 @@ model GamingSession {
 model GamingPlayer {
   id                     String        @id @default(cuid())
   sessionId              String
+  billPayerId            String?       @unique
   displayName            String
   teamName               String?
   isResponsibleForCharge Boolean       @default(false)
   createdAt              DateTime      @default(now())
   session                GamingSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  billPayer              BillPayer?    @relation(fields: [billPayerId], references: [id], onDelete: SetNull)
 
   @@index([sessionId])
   @@map("gaming_players")
@@ -234,19 +236,23 @@ model Bill {
 }
 
 model BillItem {
-  id          String       @id @default(cuid())
-  billId      String
-  type        BillItemType
-  productId   String?
-  description String
-  quantity    Decimal      @db.Decimal(12, 3)
-  unitPrice   Decimal      @db.Decimal(12, 2)
-  lineTotal   Decimal      @db.Decimal(12, 2)
-  createdAt   DateTime     @default(now())
-  bill        Bill         @relation(fields: [billId], references: [id], onDelete: Cascade)
-  product     Product?     @relation(fields: [productId], references: [id], onDelete: Restrict)
+  id             String                 @id @default(cuid())
+  billId         String
+  billPayerId    String?
+  type           BillItemType
+  productId      String?
+  description    String
+  quantity       Decimal                @db.Decimal(12, 3)
+  unitPrice      Decimal                @db.Decimal(12, 2)
+  lineTotal      Decimal                @db.Decimal(12, 2)
+  createdAt      DateTime               @default(now())
+  bill           Bill                   @relation(fields: [billId], references: [id], onDelete: Cascade)
+  billPayer      BillPayer?             @relation("AssignedBillItems", fields: [billPayerId], references: [id], onDelete: SetNull)
+  payerShares    BillItemPayerShare[]
+  product        Product?               @relation(fields: [productId], references: [id], onDelete: Restrict)
 
   @@index([billId])
+  @@index([billPayerId])
   @@index([productId])
   @@map("bill_items")
 }
@@ -259,9 +265,25 @@ model BillPayer {
   createdAt DateTime  @default(now())
   bill      Bill      @relation(fields: [billId], references: [id], onDelete: Cascade)
   payments  Payment[]
+  billItems BillItem[] @relation("AssignedBillItems")
+  itemShares BillItemPayerShare[]
+  gamingPlayer GamingPlayer?
 
   @@index([billId])
   @@map("bill_payers")
+}
+
+model BillItemPayerShare {
+  id          String    @id @default(cuid())
+  billItemId  String
+  billPayerId String
+  amount      Decimal   @db.Decimal(12, 2)
+  billItem    BillItem  @relation(fields: [billItemId], references: [id], onDelete: Cascade)
+  billPayer   BillPayer @relation(fields: [billPayerId], references: [id], onDelete: Cascade)
+
+  @@unique([billItemId, billPayerId])
+  @@index([billPayerId])
+  @@map("bill_item_payer_shares")
 }
 
 model Payment {
