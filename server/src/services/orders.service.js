@@ -147,6 +147,79 @@ export async function createCounterOrder(data, userId) {
   })
 }
 
+export async function attachOrderToBill(orderId, billId) {
+  return prisma.$transaction(async (tx) => {
+    const claimed = await tx.order.updateMany({
+      where: { id: orderId, status: { in: ['PENDING', 'PREPARING', 'READY'] } },
+      data: { status: 'COMPLETED' },
+    })
+    if (claimed.count !== 1) {
+      throw new HttpError(409, 'This order is no longer available to attach to a tab')
+    }
+
+    const [order, bill] = await Promise.all([
+      tx.order.findUnique({ where: { id: orderId }, include: { items: true, bill: true } }),
+      tx.bill.findUnique({ where: { id: billId } }),
+    ])
+    if (!order) throw new HttpError(404, 'Order not found')
+    if (order.bill) throw new HttpError(409, 'This order already has a bill')
+    if (!bill) throw new HttpError(404, 'Bill not found')
+    if (bill.status === 'VOID') throw new HttpError(400, 'Cannot attach an order to a voided bill')
+
+    const quantities = new Map()
+    for (const item of order.items) {
+      quantities.set(item.productId, (quantities.get(item.productId) || 0) + item.quantity)
+    }
+    const products = await tx.product.findMany({
+      where: { id: { in: [...quantities.keys()] }, isActive: true },
+    })
+    const productMap = new Map(products.map((product) => [product.id, product]))
+    for (const [productId, quantity] of quantities) {
+      const product = productMap.get(productId)
+      if (!product) throw new HttpError(400, 'One or more ordered products are no longer available')
+      if (product.stockQuantity < quantity) {
+        throw new HttpError(400, `Insufficient stock for ${product.name} (${product.stockQuantity} left)`)
+      }
+    }
+
+    for (const [productId, quantity] of quantities) {
+      const product = productMap.get(productId)
+      const updated = await tx.product.updateMany({
+        where: { id: productId, isActive: true, stockQuantity: { gte: quantity } },
+        data: { stockQuantity: { decrement: quantity } },
+      })
+      if (updated.count !== 1) {
+        throw new HttpError(409, `Stock changed while attaching ${product.name}; refresh and try again`)
+      }
+      await tx.inventoryStockMovement.create({
+        data: {
+          productId,
+          type: 'SALE',
+          quantity: -quantity,
+          balanceAfter: product.stockQuantity - quantity,
+          reason: `QR order ${order.orderNumber} added to bill ${bill.billNumber}`,
+          createdById: null,
+        },
+      })
+    }
+
+    await tx.billItem.createMany({
+      data: order.items.map((item) => ({
+        billId,
+        type: 'PRODUCT',
+        productId: item.productId,
+        description: item.productName,
+        quantity: item.quantity,
+        unitPrice: item.unitPrice,
+        lineTotal: item.lineTotal,
+      })),
+    })
+    const updatedBill = await recalculateBillFinancials(tx, billId)
+    const updatedOrder = await tx.order.findUnique({ where: { id: orderId }, include: orderInclude })
+    return { order: updatedOrder, bill: updatedBill }
+  })
+}
+
 export async function listOrders({ status } = {}) {
   const where = status ? { status } : {}
   return prisma.order.findMany({

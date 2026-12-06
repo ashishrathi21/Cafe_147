@@ -1,7 +1,6 @@
-import { Clock, Gamepad2, Plus, Settings, Square, Trash2, XCircle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useAuth } from '../auth/AuthContext'
+import { Settings } from 'lucide-react'
 import { api, getErrorMessage } from '../auth/api'
 import { formatCurrency, formatDateTime, formatDuration, formatElapsed, formatPricingSnapshot, statusBadgeClass } from '../../lib/format'
 
@@ -12,41 +11,68 @@ const RESPONSIBILITY_OPTIONS = [
   { value: 'INDIVIDUAL_PLAYER', label: 'Individual player' },
 ]
 
-function fetchGamingData() {
-  return Promise.all([
-    api.get('/gaming/sessions'),
-    api.get('/gaming/pricing-rules'),
-  ])
+const RESOURCES = {
+  SNOOKER: ['Snooker 1', 'Snooker 2', 'Snooker 3'],
+  POOL: ['Pool 1', 'Pool 2', 'Pool 3'],
+  PLAYSTATION: ['PS5 Station 1', 'PS5 Station 2'],
+}
+
+const GAME_LABELS = { SNOOKER: 'Snooker', POOL: 'Pool', PLAYSTATION: 'PlayStation' }
+const GAME_RATES = { SNOOKER: '₹360/hr', POOL: '₹240/hr', PLAYSTATION: '₹200/hr' }
+const FILTERS = [['ALL', 'All'], ['SNOOKER', 'Snooker'], ['POOL', 'Pool'], ['PLAYSTATION', 'PlayStation']]
+
+function calculateRunningCharge(session, now) {
+  if (session.pricingModeSnapshot === 'FIXED') return Number(session.fixedPriceSnapshot || 0)
+  const interval = Number(session.billingIntervalMinutesSnapshot || 1)
+  const rate = Number(session.ratePerIntervalSnapshot || 0)
+  const elapsed = Math.max(0, now - new Date(session.startedAt).getTime())
+  const intervals = Math.ceil(elapsed / (interval * 60_000))
+  return Math.max(rate * intervals, Number(session.minimumChargeSnapshot || 0))
+}
+
+function orderTargetSession(order, sessions) {
+  const reference = (order.reference || '').trim().toLocaleLowerCase()
+  return sessions.find((session) => session.bill && (
+    session.resourceLabel.toLocaleLowerCase() === reference
+    || session.players.some((player) => player.displayName.toLocaleLowerCase() === reference)
+  ))
 }
 
 export default function GamingPage() {
-  const { user } = useAuth()
   const [sessions, setSessions] = useState([])
   const [rules, setRules] = useState([])
+  const [orders, setOrders] = useState([])
+  const [bills, setBills] = useState([])
+  const [filter, setFilter] = useState('ALL')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [nowMs, setNowMs] = useState(0)
-  const [showRules, setShowRules] = useState(false)
-
+  const [submitting, setSubmitting] = useState(false)
+  const [startModalOpen, setStartModalOpen] = useState(false)
   const [gameType, setGameType] = useState('SNOOKER')
-  const [resourceLabel, setResourceLabel] = useState('Table 1')
+  const [resourceLabel, setResourceLabel] = useState('')
   const [paymentResponsibility, setPaymentResponsibility] = useState('LOSING_PLAYER')
   const [players, setPlayers] = useState([
     { displayName: '', teamName: '', isResponsibleForCharge: false },
     { displayName: '', teamName: '', isResponsibleForCharge: false },
   ])
   const [notes, setNotes] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-
   const [endingSession, setEndingSession] = useState(null)
   const [selectedPayers, setSelectedPayers] = useState([])
 
   async function loadData() {
     try {
-      const [sessionsRes, rulesRes] = await fetchGamingData()
-      setSessions(sessionsRes.data.sessions)
-      setRules(rulesRes.data.rules)
+      const [sessionsResponse, rulesResponse, ordersResponse, billsResponse] = await Promise.all([
+        api.get('/gaming/sessions'),
+        api.get('/gaming/pricing-rules'),
+        api.get('/orders'),
+        api.get('/bills'),
+      ])
+      setSessions(sessionsResponse.data.sessions)
+      setRules(rulesResponse.data.rules)
+      setOrders(ordersResponse.data.orders)
+      setBills(billsResponse.data.bills)
       setError('')
     } catch (requestError) {
       setError(getErrorMessage(requestError))
@@ -57,11 +83,18 @@ export default function GamingPage() {
 
   useEffect(() => {
     let active = true
-    fetchGamingData()
-      .then(([sessionsRes, rulesRes]) => {
+    Promise.all([
+      api.get('/gaming/sessions'),
+      api.get('/gaming/pricing-rules'),
+      api.get('/orders'),
+      api.get('/bills'),
+    ])
+      .then(([sessionsResponse, rulesResponse, ordersResponse, billsResponse]) => {
         if (!active) return
-        setSessions(sessionsRes.data.sessions)
-        setRules(rulesRes.data.rules)
+        setSessions(sessionsResponse.data.sessions)
+        setRules(rulesResponse.data.rules)
+        setOrders(ordersResponse.data.orders)
+        setBills(billsResponse.data.bills)
         setError('')
       })
       .catch((requestError) => {
@@ -77,14 +110,32 @@ export default function GamingPage() {
     }
   }, [])
 
+  const activeSessions = sessions.filter((session) => session.status === 'ACTIVE')
+  const pendingOrders = orders.filter((order) => ['PENDING', 'PREPARING'].includes(order.status))
+  const unpaidBills = bills.filter((bill) => ['UNPAID', 'PARTIALLY_PAID'].includes(bill.status))
+  const runningCount = activeSessions.length
+  const freeCount = Object.values(RESOURCES).flat().filter((label) => (
+    !activeSessions.some((session) => session.resourceLabel === label)
+  )).length
+  const selectedRule = rules.find((rule) => rule.gameType === gameType)
+
+  function startAtResource(type, label) {
+    setGameType(type)
+    setResourceLabel(label)
+    setStartModalOpen(true)
+    setError('')
+  }
+
   function updatePlayer(index, field, value) {
-    setPlayers((prev) => prev.map((p, idx) => (idx === index ? { ...p, [field]: value } : p)))
+    setPlayers((previous) => previous.map((player, itemIndex) => (
+      itemIndex === index ? { ...player, [field]: value } : player
+    )))
   }
 
   async function handleStartSession(event) {
     event.preventDefault()
-    const validPlayers = players.filter((p) => p.displayName.trim())
-    if (validPlayers.length === 0) {
+    const validPlayers = players.filter((player) => player.displayName.trim())
+    if (!validPlayers.length) {
       setError('Enter at least one player name.')
       return
     }
@@ -99,12 +150,13 @@ export default function GamingPage() {
         notes: notes || null,
         players: validPlayers,
       })
+      setStartModalOpen(false)
       setNotes('')
       setPlayers([
         { displayName: '', teamName: '', isResponsibleForCharge: false },
         { displayName: '', teamName: '', isResponsibleForCharge: false },
       ])
-      setNotice(`Started ${gameType} session on ${resourceLabel}.`)
+      setNotice(`Started ${GAME_LABELS[gameType]} on ${resourceLabel}.`)
       await loadData()
     } catch (requestError) {
       setError(getErrorMessage(requestError))
@@ -115,8 +167,8 @@ export default function GamingPage() {
 
   function openEndModal(session) {
     setEndingSession(session)
-    const preset = session.players.filter((p) => p.isResponsibleForCharge).map((p) => p.id)
-    setSelectedPayers(preset.length ? preset : session.players.map((p) => p.id))
+    const preset = session.players.filter((player) => player.isResponsibleForCharge).map((player) => player.id)
+    setSelectedPayers(preset.length ? preset : session.players.map((player) => player.id))
   }
 
   async function confirmEndSession() {
@@ -124,11 +176,11 @@ export default function GamingPage() {
     setSubmitting(true)
     setError('')
     try {
-      const res = await api.post(`/gaming/sessions/${endingSession.id}/end`, {
+      const response = await api.post(`/gaming/sessions/${endingSession.id}/end`, {
         responsiblePlayerIds: selectedPayers,
       })
       setEndingSession(null)
-      setNotice(`Session ended. Generated ${res.data.bill.billNumber} for ${formatCurrency(res.data.bill.total)}.`)
+      setNotice(`Session ended. Added game charge ${formatCurrency(response.data.bill.total)} to ${response.data.bill.billNumber}.`)
       await loadData()
     } catch (requestError) {
       setError(getErrorMessage(requestError))
@@ -137,469 +189,276 @@ export default function GamingPage() {
     }
   }
 
-  async function handleCancelSession(sessionId) {
+  async function handleCancelSession(session) {
+    if (!window.confirm(`Cancel ${session.resourceLabel}? This session will not be billed.`)) return
     setError('')
     try {
-      await api.post(`/gaming/sessions/${sessionId}/cancel`, {})
-      setNotice('Session cancelled.')
+      await api.post(`/gaming/sessions/${session.id}/cancel`, {})
+      setNotice(`${session.resourceLabel} session cancelled.`)
       await loadData()
     } catch (requestError) {
       setError(getErrorMessage(requestError))
     }
   }
 
-  async function handleSaveRule(rule) {
+  async function handleOrderStatus(orderId, status) {
     setError('')
     try {
-      const timeBased = rule.pricingMode === 'TIME_BASED'
-      await api.put(`/gaming/pricing-rules/${rule.gameType}`, {
-        pricingMode: rule.pricingMode,
-        ratePerInterval: timeBased && rule.ratePerInterval !== '' && rule.ratePerInterval !== null && rule.ratePerInterval !== undefined
-          ? Number(rule.ratePerInterval)
-          : null,
-        billingIntervalMinutes: timeBased ? Number(rule.billingIntervalMinutes) : null,
-        minimumCharge: timeBased && rule.minimumCharge !== '' && rule.minimumCharge !== null && rule.minimumCharge !== undefined
-          ? Number(rule.minimumCharge)
-          : null,
-        fixedPrice: timeBased ? null : Number(rule.fixedPrice),
-        isActive: rule.isActive,
-      })
-      setNotice(`Saved confirmed pricing for ${rule.gameType}.`)
+      await api.patch(`/orders/${orderId}/status`, { status })
+      setNotice(`QR order marked ${status}.`)
       await loadData()
     } catch (requestError) {
-      const details = requestError.response?.data?.details
-        ?.map((detail) => `${detail.field}: ${detail.message}`)
-        .join('; ')
-      setError(details || getErrorMessage(requestError))
+      setError(getErrorMessage(requestError))
     }
   }
 
-  const activeSessions = sessions.filter((s) => s.status === 'ACTIVE')
-  const historySessions = sessions.filter((s) => s.status !== 'ACTIVE')
-  const selectedPricingRule = rules.find((rule) => rule.gameType === gameType)
-  const canStartSession = Boolean(selectedPricingRule && selectedPricingRule.isActive && !selectedPricingRule.isDemo)
+  async function attachOrderToSession(order, session) {
+    setSubmitting(true)
+    setError('')
+    setNotice('')
+    try {
+      const response = await api.post(`/orders/${order.id}/attach-to-bill`, { billId: session.bill.id })
+      setNotice(`${order.orderNumber} added to ${response.data.bill.billNumber}. Assign items to payers in Tabs.`)
+      await loadData()
+    } catch (requestError) {
+      setError(getErrorMessage(requestError))
+    } finally {
+      setSubmitting(false)
+    }
+  }
 
-  function updateRule(gameTypeToUpdate, changes) {
-    setRules((previous) => previous.map((rule) =>
-      rule.gameType === gameTypeToUpdate ? { ...rule, ...changes } : rule,
-    ))
+  function hourlyRate(type) {
+    const rule = rules.find((entry) => entry.gameType === type)
+    if (!rule) return GAME_RATES[type]
+    if (rule.pricingMode === 'FIXED') return `${formatCurrency(rule.fixedPrice)}/session`
+    return `${formatCurrency(Number(rule.ratePerInterval) * 60 / Number(rule.billingIntervalMinutes || 60))}/hr`
+  }
+
+  function renderResource(type, label) {
+    const session = activeSessions.find((entry) => entry.resourceLabel === label)
+    const rule = rules.find((entry) => entry.gameType === type)
+    const canStart = Boolean(rule && rule.isActive && !rule.isDemo)
+    if (!session) {
+      return (
+        <article className="rounded-lg border border-slate-200 bg-white p-2" key={label}>
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h3 className="text-[10px] font-semibold text-slate-100">{label}</h3>
+              <p className="text-[8px] text-slate-500">Available · Match table</p>
+            </div>
+            <span className="rounded-full bg-emerald-950 px-1.5 py-0.5 text-[7px] font-semibold text-emerald-300">Free</span>
+          </div>
+          <div className="mt-2 flex items-center justify-between rounded bg-slate-950 px-2 py-1.5">
+            <span className="text-[8px] text-slate-500">{rule?.pricingMode === 'FIXED' ? 'Fixed session rate' : 'Standard rate'}</span>
+            <strong className="text-[9px] text-slate-200">{hourlyRate(type)}</strong>
+          </div>
+          <button className="mt-1.5 w-full rounded bg-emerald-600 px-2 py-1.5 text-[9px] font-semibold text-slate-950 disabled:cursor-not-allowed disabled:opacity-40" disabled={!canStart} onClick={() => startAtResource(type, label)} type="button">
+            {canStart ? 'Start' : 'Set pricing to start'}
+          </button>
+        </article>
+      )
+    }
+    const charge = calculateRunningCharge(session, nowMs)
+    return (
+      <article className="rounded-lg border border-amber-700 bg-white p-2" key={`${label}-${session.id}`}>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1">
+              <span className="size-1.5 rounded-full bg-amber-400" />
+              <h3 className="text-[10px] font-semibold text-slate-100">{label}</h3>
+            </div>
+            <p className="truncate text-[8px] text-slate-400">{session.players.map((player) => player.displayName).join(' & ')} · {session.players.length} players</p>
+          </div>
+          <span className="shrink-0 font-mono text-[9px] font-bold text-amber-400">{formatElapsed(session.startedAt, nowMs)}</span>
+        </div>
+        <div className="mt-2 flex items-center justify-between rounded bg-slate-950 px-2 py-1.5">
+          <span className="text-[8px] text-slate-500">Running charge</span>
+          <strong className="text-[9px] text-slate-100">{formatCurrency(charge)}</strong>
+        </div>
+        <div className="mt-1.5 grid grid-cols-[.8fr_1.2fr_auto] gap-1">
+          {session.bill && <Link className="inline-flex items-center justify-center rounded bg-slate-200 px-2 py-1.5 text-[8px] font-semibold text-slate-300 hover:bg-slate-300" to={`/orders?bill=${session.bill.id}`}>+ Food</Link>}
+          <button className="rounded bg-amber-500 px-2 py-1.5 text-[8px] font-semibold text-slate-950" onClick={() => openEndModal(session)} type="button">End Game</button>
+          <button aria-label={`Cancel ${session.resourceLabel}`} className="rounded border border-rose-800 px-2 py-1 text-[9px] font-semibold text-rose-400" onClick={() => handleCancelSession(session)} title="Cancel session" type="button">×</button>
+        </div>
+      </article>
+    )
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="space-y-3">
+      <header className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-950">Gaming Lounge</h1>
-          <p className="text-sm text-slate-500">Manage Snooker, Pool, and PlayStation tables with live billing</p>
+          <h1 className="text-lg font-semibold text-slate-950">Floor</h1>
+          <p className="text-[10px] text-slate-500">{runningCount} running · {unpaidBills.length} payment pending · {freeCount} free</p>
         </div>
-        {user?.role === 'ADMIN' && (
-          <button
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-            onClick={() => setShowRules((v) => !v)}
-            type="button"
-          >
-            <Settings size={16} />
-            {showRules ? 'Hide Pricing Rules' : 'Pricing Rules'}
-          </button>
-        )}
-      </div>
+        <Link className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-100 px-2 py-1.5 text-[9px] font-semibold text-slate-500" to="/settings"><Settings size={11} /> Pricing</Link>
+      </header>
 
-      {error && <p role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
-      {notice && <p className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
+      {error && <p role="alert" className="rounded-md border border-rose-700 bg-rose-950/40 px-3 py-2 text-[10px] text-rose-300">{error}</p>}
+      {notice && <p role="status" className="rounded-md border border-emerald-700 bg-emerald-950/40 px-3 py-2 text-[10px] text-emerald-300">{notice}</p>}
 
-      {showRules && user?.role === 'ADMIN' && (
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 className="text-base font-semibold text-slate-900">Gaming Pricing Rules</h2>
-          <p className="mb-4 mt-1 text-sm text-slate-500">
-            Demo prices are inactive. Configure and save actual business pricing before starting sessions.
-          </p>
-          <div className="grid gap-4 md:grid-cols-3">
-            {rules.map((rule) => (
-              <div key={rule.gameType} className="space-y-3 rounded-xl border border-slate-200 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="font-semibold text-slate-900">{rule.gameType}</p>
-                  {rule.isDemo && (
-                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">DEMO</span>
-                  )}
-                </div>
-                <label className="block text-xs text-slate-600">
-                  Pricing mode
-                  <select
-                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
-                    onChange={(event) => updateRule(rule.gameType, { pricingMode: event.target.value })}
-                    value={rule.pricingMode}
-                  >
-                    <option value="TIME_BASED">Time based</option>
-                    <option value="FIXED">Fixed per session</option>
-                  </select>
-                </label>
-                {rule.pricingMode === 'TIME_BASED' ? (
-                  <>
-                    <label className="block text-xs text-slate-600">
-                      Rate per billing interval (₹)
-                      <input
-                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
-                        min="0.0001"
-                        onChange={(event) => updateRule(rule.gameType, { ratePerInterval: event.target.value })}
-                        required
-                        step="0.0001"
-                        type="number"
-                        value={rule.ratePerInterval ?? ''}
-                      />
-                    </label>
-                    <label className="block text-xs text-slate-600">
-                      Billing interval
-                      <select
-                        className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"
-                        onChange={(event) => updateRule(rule.gameType, { billingIntervalMinutes: Number(event.target.value) })}
-                        value={rule.billingIntervalMinutes ?? 1}
-                      >
-                        <option value={1}>Minute</option>
-                        <option value={30}>30 minutes</option>
-                        <option value={60}>Hour</option>
-                      </select>
-                    </label>
-                    <label className="block text-xs text-slate-600">
-                      Minimum session charge (optional, ₹)
-                      <input
-                        className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
-                        min="0"
-                        onChange={(event) => updateRule(rule.gameType, { minimumCharge: event.target.value })}
-                        step="0.01"
-                        type="number"
-                        value={rule.minimumCharge ?? ''}
-                      />
-                    </label>
-                  </>
-                ) : (
-                  <label className="block text-xs text-slate-600">
-                    Fixed price per session (₹)
-                    <input
-                      className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 text-sm"
-                      min="0.01"
-                      onChange={(event) => updateRule(rule.gameType, { fixedPrice: event.target.value })}
-                      required
-                      step="0.01"
-                      type="number"
-                      value={rule.fixedPrice ?? ''}
-                    />
-                  </label>
-                )}
-                <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
-                  <input
-                    checked={rule.isActive}
-                    onChange={(event) => updateRule(rule.gameType, { isActive: event.target.checked })}
-                    type="checkbox"
-                  />
-                  Enable after saving
-                </label>
-                <button
-                  className="w-full rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-                  onClick={() => handleSaveRule(rule)}
-                  type="button"
-                >
-                  Save {rule.gameType}
-                </button>
-                {!rule.isActive && (
-                  <p className="text-xs text-slate-500">This rule cannot be used to start a session.</p>
-                )}
-                {rule.isDemo && (
-                  <p className="text-xs text-amber-800">Save confirms these values as actual business pricing.</p>
-                )}
-              </div>
+      <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_230px]">
+        <section>
+          <nav aria-label="Floor table filters" className="mb-2 flex flex-wrap justify-end gap-1">
+            {FILTERS.map(([key, label]) => (
+              <button aria-pressed={filter === key} className={`rounded-full border px-2.5 py-1 text-[8px] font-semibold ${filter === key ? 'border-emerald-600 bg-emerald-950 text-emerald-400' : 'border-slate-200 bg-slate-100 text-slate-500'}`} key={key} onClick={() => setFilter(key)} type="button">{label}</button>
             ))}
-          </div>
-        </section>
-      )}
-
-      <div className="grid gap-6 lg:grid-cols-[380px_1fr]">
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-slate-900">
-            <Gamepad2 size={18} className="text-amber-600" />
-            Start New Session
-          </h2>
-          <form className="space-y-4" onSubmit={handleStartSession}>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block">
-                <span className="mb-1 block text-xs font-medium text-slate-600">Game Type</span>
-                <select
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                  onChange={(e) => setGameType(e.target.value)}
-                  value={gameType}
-                >
-                  <option value="SNOOKER">Snooker</option>
-                  <option value="POOL">Pool</option>
-                  <option value="PLAYSTATION">PlayStation</option>
-                </select>
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-xs font-medium text-slate-600">Table / Console</span>
-                <input
-                  className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                  onChange={(e) => setResourceLabel(e.target.value)}
-                  placeholder="Table 1 / PS5-1"
-                  required
-                  value={resourceLabel}
-                />
-              </label>
+          </nav>
+          {loading ? <p className="p-5 text-center text-xs text-slate-500">Loading floor…</p> : (
+            <div className="space-y-3">
+              {Object.entries(RESOURCES).filter(([type]) => filter === 'ALL' || filter === type).map(([type, defaultResources]) => {
+                const customResources = sessions
+                  .filter((session) => session.gameType === type)
+                  .map((session) => session.resourceLabel)
+                  .filter((label) => !defaultResources.includes(label))
+                const resourceList = [...defaultResources, ...new Set(customResources)]
+                return (
+                  <section key={type}>
+                    <div className="mb-1 flex items-center justify-between">
+                      <h2 className="text-[10px] font-semibold text-slate-100">{GAME_LABELS[type]}</h2>
+                      <span className="text-[8px] text-slate-500">{hourlyRate(type)}</span>
+                    </div>
+                    <div className="grid gap-1.5 sm:grid-cols-2">{resourceList.map((label) => renderResource(type, label))}</div>
+                  </section>
+                )
+              })}
             </div>
-
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-slate-600">Payment Responsibility</span>
-              <select
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                onChange={(e) => setPaymentResponsibility(e.target.value)}
-                value={paymentResponsibility}
-              >
-                {RESPONSIBILITY_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>{opt.label}</option>
-                ))}
-              </select>
-            </label>
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-slate-600">Players</span>
-                <button
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700"
-                  onClick={() =>
-                    setPlayers((prev) => [...prev, { displayName: '', teamName: '', isResponsibleForCharge: false }])
-                  }
-                  type="button"
-                >
-                  <Plus size={14} /> Add player
-                </button>
-              </div>
-              {players.map((player, idx) => (
-                <div key={idx} className="flex items-center gap-2">
-                  <input
-                    className="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                    onChange={(e) => updatePlayer(idx, 'displayName', e.target.value)}
-                    placeholder={`Player ${idx + 1}`}
-                    value={player.displayName}
-                  />
-                  {players.length > 1 && (
-                    <button
-                      aria-label="Remove player"
-                      className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-rose-600"
-                      onClick={() => setPlayers((prev) => prev.filter((_, i) => i !== idx))}
-                      type="button"
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            <label className="block">
-              <span className="mb-1 block text-xs font-medium text-slate-600">Notes (optional)</span>
-              <input
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Frame match, controller count…"
-                value={notes}
-              />
-            </label>
-
-            {selectedPricingRule?.isDemo ? (
-              <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                Demo pricing is not enabled. Ask an administrator to confirm actual rates.
-              </p>
-            ) : selectedPricingRule && !selectedPricingRule.isActive ? (
-              <p className="rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600">
-                Pricing for this game is currently inactive.
-              </p>
-            ) : selectedPricingRule ? (
-              <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                Applied rate: {selectedPricingRule.pricingMode === 'FIXED'
-                  ? `${formatCurrency(selectedPricingRule.fixedPrice)} per session`
-                  : `${formatCurrency(selectedPricingRule.ratePerInterval)} per ${selectedPricingRule.billingIntervalMinutes === 1 ? 'minute' : selectedPricingRule.billingIntervalMinutes === 60 ? 'hour' : `${selectedPricingRule.billingIntervalMinutes} minutes`}`}
-              </p>
-            ) : null}
-
-            <button
-              className="w-full rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
-              disabled={submitting || !canStartSession}
-              type="submit"
-            >
-              {submitting ? 'Starting…' : 'Start Session Timer'}
-            </button>
-          </form>
+          )}
         </section>
 
-        <div className="space-y-6">
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h2 className="mb-4 text-base font-semibold text-slate-900">
-              Active Tables & Consoles ({activeSessions.length})
-            </h2>
-            {loading ? (
-              <p className="text-sm text-slate-500">Loading sessions…</p>
-            ) : activeSessions.length === 0 ? (
-              <p className="rounded-xl bg-slate-50 p-6 text-center text-sm text-slate-500">
-                No running gaming sessions. Start one from the form.
-              </p>
-            ) : (
-              <div className="grid gap-4 sm:grid-cols-2">
-                {activeSessions.map((session) => (
-                  <div key={session.id} className="flex flex-col justify-between rounded-xl border border-slate-200 p-4">
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="rounded-md bg-slate-950 px-2 py-0.5 text-xs font-semibold text-amber-300">
-                          {session.gameType}
-                        </span>
-                        <span className="flex items-center gap-1 font-mono text-sm font-semibold text-slate-900">
-                          <Clock size={14} className="text-emerald-600" />
-                          {formatElapsed(session.startedAt, nowMs)}
-                        </span>
+        <aside className="space-y-2">
+          <section className="rounded-lg border border-slate-200 bg-white p-2">
+            <div className="mb-2 flex items-center justify-between">
+              <h2 className="text-[10px] font-semibold text-slate-100">Pending QR Orders</h2>
+              <span className="rounded-full bg-amber-950 px-1.5 py-0.5 text-[8px] font-semibold text-amber-300">{pendingOrders.length}</span>
+            </div>
+            {pendingOrders.length === 0 ? <p className="text-[8px] text-slate-500">No pending orders.</p> : (
+              <div className="space-y-1.5">
+                {pendingOrders.map((order) => {
+                  const targetSession = orderTargetSession(order, activeSessions)
+                  const orderTotal = order.items.reduce((sum, item) => sum + Number(item.lineTotal), 0)
+                  return (
+                    <article className="rounded-md border border-slate-200 bg-slate-950 p-2" key={order.id}>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate text-[8px] font-semibold text-slate-200">{order.reference || order.orderNumber} · #{order.orderNumber}</span>
+                        <span className="shrink-0 text-[7px] text-slate-500">{formatDateTime(order.createdAt).split(',').pop()?.trim()}</span>
                       </div>
-                      <h3 className="mt-2 text-lg font-semibold text-slate-950">{session.resourceLabel}</h3>
-                      <p className="text-xs text-slate-500">
-                        {session.players.map((p) => p.displayName).join(' · ')}
-                      </p>
-                      <p className="mt-2 text-xs text-slate-600">Started {formatDateTime(session.startedAt)}</p>
-                      <p className="text-sm font-semibold text-emerald-700">{formatPricingSnapshot(session)}</p>
-                    </div>
-                    <div className="mt-4 flex gap-2">
-                      {session.bill && (
-                        <Link
-                          className="flex flex-1 items-center justify-center rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                          to={`/bills?bill=${session.bill.id}`}
-                        >
-                          Add food to bill
-                        </Link>
-                      )}
-                      <button
-                        className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
-                        onClick={() => openEndModal(session)}
-                        type="button"
-                      >
-                        <Square size={13} /> End Session
-                      </button>
-                      <button
-                        className="inline-flex items-center justify-center rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-rose-50 hover:text-rose-700"
-                        onClick={() => handleCancelSession(session.id)}
-                        type="button"
-                      >
-                        <XCircle size={14} />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                      <p className="mt-1 text-[8px] text-slate-400">{order.items.map((item) => `${item.productName} ×${item.quantity}`).join(', ')}</p>
+                      <div className="mt-1 flex items-center justify-between">
+                        <strong className="text-[9px] text-slate-100">{formatCurrency(orderTotal)}</strong>
+                        {targetSession ? (
+                          <button className="rounded bg-emerald-700 px-1.5 py-1 text-[7px] font-semibold text-white disabled:opacity-50" disabled={submitting} onClick={() => attachOrderToSession(order, targetSession)} type="button">Add to tab</button>
+                        ) : (
+                          <div className="flex gap-1">
+                            <Link className="rounded border border-slate-200 px-1.5 py-1 text-[7px] font-semibold text-slate-400" to="/orders">Counter</Link>
+                            <button className="rounded bg-emerald-950 px-1.5 py-1 text-[7px] font-semibold text-emerald-300" onClick={() => handleOrderStatus(order.id, order.status === 'PENDING' ? 'PREPARING' : 'READY')} type="button">{order.status === 'PENDING' ? 'Accept' : 'Ready'}</button>
+                          </div>
+                        )}
+                      </div>
+                    </article>
+                  )
+                })}
               </div>
             )}
           </section>
 
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h2 className="mb-4 text-base font-semibold text-slate-900">Recent Completed & Cancelled</h2>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                  <tr>
-                    <th className="py-2 pr-4">Table</th>
-                    <th className="py-2 pr-4">Players</th>
-                    <th className="py-2 pr-4">Start</th>
-                    <th className="py-2 pr-4">End</th>
-                    <th className="py-2 pr-4">Duration</th>
-                    <th className="py-2 pr-4">Applied pricing</th>
-                    <th className="py-2 pr-4">Final charge</th>
-                    <th className="py-2">Bill</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {historySessions.slice(0, 10).map((session) => (
-                    <tr key={session.id}>
-                      <td className="py-3 pr-4 font-medium text-slate-900">
-                        {session.gameType} · {session.resourceLabel}
-                      </td>
-                      <td className="py-3 pr-4 text-slate-600">
-                        {session.players.map((p) => p.displayName).join(', ')}
-                      </td>
-                      <td className="py-3 pr-4 whitespace-nowrap text-slate-500">{formatDateTime(session.startedAt)}</td>
-                      <td className="py-3 pr-4 whitespace-nowrap text-slate-500">{formatDateTime(session.endedAt)}</td>
-                      <td className="py-3 pr-4 whitespace-nowrap text-slate-500">{formatDuration(session.startedAt, session.endedAt)}</td>
-                      <td className="py-3 pr-4 whitespace-nowrap text-slate-600">{formatPricingSnapshot(session)}</td>
-                      <td className="py-3 pr-4 font-medium text-slate-900">
-                        {session.calculatedCharge !== null && session.calculatedCharge !== undefined
-                          ? formatCurrency(session.calculatedCharge)
-                          : '—'}
-                      </td>
-                      <td className="py-3">
-                        {session.bill ? (
-                          <Link
-                            className={`inline-block rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass(session.bill.status)}`}
-                            to="/bills"
-                          >
-                            {session.bill.billNumber} ({session.bill.status})
-                          </Link>
-                        ) : (
-                          <span className={`inline-block rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass(session.status)}`}>
-                            {session.status}
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          <section className="rounded-lg border border-slate-200 bg-white p-2">
+            <div className="mb-2 flex items-center justify-between">
+              <h2 className="text-[10px] font-semibold text-slate-100">Unpaid Tabs</h2>
+              <Link className="text-[8px] font-semibold text-rose-400" to="/bills">{formatCurrency(unpaidBills.reduce((sum, bill) => sum + Number(bill.total) - Number(bill.amountPaid), 0))}</Link>
             </div>
+            {unpaidBills.length === 0 ? <p className="text-[8px] text-slate-500">No unpaid tabs.</p> : (
+              <div className="space-y-1.5">
+                {unpaidBills.slice(0, 5).map((bill) => (
+                  <Link className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-950 p-2 hover:border-amber-700" key={bill.id} to={`/bills?bill=${bill.id}`}>
+                    <span className="min-w-0">
+                      <span className="block truncate text-[8px] font-semibold text-slate-200">{bill.payers?.map((payer) => payer.name).join(', ') || bill.billNumber}</span>
+                      <span className="block text-[7px] text-slate-500">{bill.gamingSession?.resourceLabel || bill.billNumber}</span>
+                    </span>
+                    <span className="shrink-0 text-right">
+                      <span className="block text-[8px] font-semibold text-rose-400">{formatCurrency(Number(bill.total) - Number(bill.amountPaid))}</span>
+                      <span className={`rounded-full px-1 py-0.5 text-[7px] ${statusBadgeClass(bill.status)}`}>{bill.status}</span>
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            )}
           </section>
-        </div>
+        </aside>
       </div>
 
+      <details className="rounded-lg border border-slate-200 bg-white">
+        <summary className="cursor-pointer px-2.5 py-2 text-[9px] font-semibold text-slate-400">Recent completed sessions</summary>
+        <div className="overflow-x-auto px-2.5 pb-2.5">
+          <table className="w-full min-w-[560px] text-left text-[8px]">
+            <thead className="border-b border-slate-200 text-slate-500"><tr><th className="py-1.5">Table</th><th className="py-1.5">Players</th><th className="py-1.5">Start</th><th className="py-1.5">Duration</th><th className="py-1.5">Charge</th><th className="py-1.5">Tab</th></tr></thead>
+            <tbody className="divide-y divide-slate-200">
+              {sessions.filter((session) => session.status !== 'ACTIVE').slice(0, 10).map((session) => (
+                <tr key={session.id}>
+                  <td className="py-1.5">{session.resourceLabel}</td>
+                  <td className="py-1.5">{session.players.map((player) => player.displayName).join(', ')}</td>
+                  <td className="py-1.5">{formatDateTime(session.startedAt)}</td>
+                  <td className="py-1.5">{formatDuration(session.startedAt, session.endedAt)}</td>
+                  <td className="py-1.5">{session.calculatedCharge === null ? '—' : formatCurrency(session.calculatedCharge)}</td>
+                  <td className="py-1.5">{session.bill ? <Link className="text-emerald-400" to={`/bills?bill=${session.bill.id}`}>{session.bill.billNumber} · {session.bill.status}</Link> : session.status}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+
+      {startModalOpen && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/70 p-3">
+          <form className="max-h-[90vh] w-full max-w-[410px] space-y-3 overflow-y-auto rounded-lg border border-slate-200 bg-white p-3" onSubmit={handleStartSession}>
+            <div className="flex items-start justify-between gap-2">
+              <div><h2 className="text-sm font-semibold text-slate-100">Start {GAME_LABELS[gameType]}</h2><p className="text-[9px] text-slate-500">{resourceLabel} · {hourlyRate(gameType)}</p></div>
+              <button className="text-[9px] text-slate-500" onClick={() => setStartModalOpen(false)} type="button">Close</button>
+            </div>
+            <label className="block text-[8px] text-slate-500">Payment responsibility
+              <select className="mt-1 w-full rounded border border-slate-200 bg-slate-950 px-2 py-1.5 text-[9px] text-slate-100" onChange={(event) => setPaymentResponsibility(event.target.value)} value={paymentResponsibility}>
+                {RESPONSIBILITY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+            </label>
+            <div className="flex items-center justify-between"><span className="text-[9px] font-semibold text-slate-400">Players</span><button className="text-[8px] font-semibold text-emerald-400" onClick={() => setPlayers((previous) => [...previous, { displayName: '', teamName: '', isResponsibleForCharge: false }])} type="button">+ Add player</button></div>
+            <div className="space-y-1.5">
+              {players.map((player, index) => (
+                <div className="grid grid-cols-[1fr_1fr_auto] gap-1" key={index}>
+                  <input aria-label={`Player ${index + 1} name`} className="min-w-0 rounded border border-slate-200 bg-slate-950 px-2 py-1.5 text-[9px] text-slate-100" onChange={(event) => updatePlayer(index, 'displayName', event.target.value)} placeholder={`Player ${index + 1}`} value={player.displayName} />
+                  <input aria-label={`Player ${index + 1} team`} className="min-w-0 rounded border border-slate-200 bg-slate-950 px-2 py-1.5 text-[9px] text-slate-100" onChange={(event) => updatePlayer(index, 'teamName', event.target.value)} placeholder="Team (optional)" value={player.teamName} />
+                  {players.length > 1 && <button className="rounded border border-slate-200 px-2 text-[9px] text-slate-500" onClick={() => setPlayers((previous) => previous.filter((_, itemIndex) => itemIndex !== index))} type="button">×</button>}
+                </div>
+              ))}
+            </div>
+            <input className="w-full rounded border border-slate-200 bg-slate-950 px-2 py-1.5 text-[9px] text-slate-100" onChange={(event) => setNotes(event.target.value)} placeholder="Notes (optional)" value={notes} />
+            {selectedRule?.isDemo && <p className="rounded border border-amber-700 bg-amber-950/30 p-2 text-[9px] text-amber-300">Demo price is inactive. Ask an administrator to confirm it in Settings.</p>}
+            {!selectedRule?.isActive && <p className="rounded border border-amber-700 bg-amber-950/30 p-2 text-[9px] text-amber-300">Set an active rate in Settings before starting.</p>}
+            <button className="w-full rounded bg-emerald-600 px-3 py-2 text-[9px] font-semibold text-slate-950 disabled:opacity-40" disabled={submitting || !selectedRule?.isActive || selectedRule.isDemo} type="submit">{submitting ? 'Starting…' : 'Start Table Timer'}</button>
+          </form>
+        </div>
+      )}
+
       {endingSession && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
-            <h3 className="text-lg font-semibold text-slate-950">
-              End {endingSession.gameType} · {endingSession.resourceLabel}
-            </h3>
-            <p className="mt-1 text-sm text-slate-500">
-              Started {formatDateTime(endingSession.startedAt)} · Duration {formatDuration(endingSession.startedAt, nowMs)}
-            </p>
-            <p className="mt-1 text-sm text-slate-500">
-              Applied pricing: <strong className="text-slate-900">{formatPricingSnapshot(endingSession)}</strong>
-            </p>
-            <p className="mt-1 text-xs text-slate-500">
-              The final amount is calculated by the server when you confirm.
-            </p>
-            <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Who is paying? ({endingSession.paymentResponsibility.replace('_', ' ')})
-            </p>
-            <div className="mt-2 space-y-2">
+        <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/70 p-3">
+          <div className="w-full max-w-[390px] rounded-lg border border-slate-200 bg-white p-3">
+            <h2 className="text-sm font-semibold text-slate-100">End {endingSession.resourceLabel}</h2>
+            <p className="mt-1 text-[9px] text-slate-500">{endingSession.players.map((player) => player.displayName).join(', ')} · {formatDuration(endingSession.startedAt, nowMs)}</p>
+            <p className="mt-1 text-[9px] text-slate-400">Charge estimate: {formatCurrency(calculateRunningCharge(endingSession, nowMs))} · {formatPricingSnapshot(endingSession)}</p>
+            <p className="mt-3 text-[9px] font-semibold text-slate-400">Who is paying? ({endingSession.paymentResponsibility.replaceAll('_', ' ').toLowerCase()})</p>
+            <div className="mt-1.5 space-y-1">
               {endingSession.players.map((player) => {
                 const checked = selectedPayers.includes(player.id)
                 return (
-                  <label key={player.id} className="flex items-center gap-2.5 rounded-xl border border-slate-200 px-3 py-2 text-sm">
-                    <input
-                      checked={checked}
-                      onChange={() =>
-                        setSelectedPayers((prev) =>
-                          checked ? prev.filter((id) => id !== player.id) : [...prev, player.id],
-                        )
-                      }
-                      type="checkbox"
-                    />
-                    <span>{player.displayName}</span>
+                  <label className="flex items-center gap-2 rounded border border-slate-200 px-2 py-1.5 text-[9px] text-slate-200" key={player.id}>
+                    <input checked={checked} onChange={() => setSelectedPayers((previous) => checked ? previous.filter((id) => id !== player.id) : [...previous, player.id])} type="checkbox" />
+                    {player.displayName}{player.teamName ? ` · ${player.teamName}` : ''}
                   </label>
                 )
               })}
             </div>
-            <div className="mt-6 flex justify-end gap-2">
-              <button
-                className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700"
-                onClick={() => setEndingSession(null)}
-                type="button"
-              >
-                Back
-              </button>
-              <button
-                className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-                disabled={submitting || selectedPayers.length === 0}
-                onClick={confirmEndSession}
-                type="button"
-              >
-                {submitting ? 'Ending session…' : 'Confirm & Add Game Charge'}
-              </button>
+            <div className="mt-3 flex justify-end gap-1.5">
+              <button className="rounded border border-slate-200 px-2.5 py-1.5 text-[9px] text-slate-400" onClick={() => setEndingSession(null)} type="button">Back</button>
+              <button className="rounded bg-amber-500 px-2.5 py-1.5 text-[9px] font-semibold text-slate-950 disabled:opacity-40" disabled={submitting || selectedPayers.length === 0} onClick={confirmEndSession} type="button">{submitting ? 'Ending…' : 'End & Add Game Charge'}</button>
             </div>
           </div>
         </div>

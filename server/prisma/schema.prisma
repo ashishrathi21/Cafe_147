@@ -411,6 +411,15 @@ model DayClosing {
   @@map("day_closings")
 }
 
+model BusinessSettings {
+  id                 String   @id @default("default")
+  upiId              String?
+  defaultOpeningCash Decimal  @default(0) @db.Decimal(12, 2)
+  updatedAt          DateTime @updatedAt
+
+  @@map("business_settings")
+}
+
 model DayClosingCorrection {
   id                 String     @id @default(cuid())
   dayClosingId       String

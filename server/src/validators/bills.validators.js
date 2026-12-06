@@ -8,6 +8,13 @@ export const addBillItemSchema = z.object({
   unitPrice: z.coerce.number().optional(),
 })
 
+export const addBillItemsSchema = z.object({
+  items: z.array(z.object({
+    productId: z.string().min(1),
+    quantity: z.coerce.number().int().min(1).max(100),
+  })).min(1).max(100),
+})
+
 export const setBillPayersSchema = z.object({
   payers: z.array(z.object({
     name: z.string().trim().min(1).max(60),

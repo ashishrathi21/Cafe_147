@@ -95,6 +95,113 @@ function closingDetailRows(closings) {
   ])
 }
 
+export async function getLedgerData({ period, from, to }) {
+  let reportBounds
+  try {
+    reportBounds = getBusinessPeriodBounds(period || 'today', {
+      from,
+      to,
+      cutoffHour: env.BUSINESS_DAY_CUTOFF_HOUR,
+    })
+  } catch (error) {
+    if (error instanceof RangeError) throw new HttpError(400, error.message)
+    throw error
+  }
+  const dateRange = { gte: reportBounds.start, lte: reportBounds.end }
+  const [bills, payments, outstandingBills, expenses, voidBills, reversedPayments] = await Promise.all([
+    prisma.bill.findMany({
+      where: { status: { not: 'VOID' }, items: { some: { createdAt: dateRange } } },
+      include: {
+        items: {
+          where: { createdAt: dateRange },
+          include: {
+            product: { include: { category: true } },
+            billPayer: true,
+            payerShares: { include: { billPayer: true } },
+          },
+        },
+        payers: true,
+        payments: { where: { status: 'SUCCEEDED' }, select: { method: true, status: true } },
+        order: { select: { reference: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    }),
+    prisma.payment.findMany({
+      where: { createdAt: dateRange },
+      include: {
+        bill: { select: { billNumber: true, status: true } },
+        billPayer: { select: { name: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    }),
+    prisma.bill.findMany({
+      where: { status: { in: ['UNPAID', 'PARTIALLY_PAID'] }, createdAt: dateRange },
+      select: { total: true, amountPaid: true },
+    }),
+    prisma.expense.findMany({
+      where: { spentAt: dateRange },
+      select: { amount: true, method: true },
+    }),
+    prisma.bill.count({ where: { status: 'VOID', createdAt: dateRange } }),
+    prisma.payment.count({
+      where: {
+        status: 'REVERSED',
+        OR: [{ createdAt: dateRange }, { reversedAt: dateRange }],
+      },
+    }),
+  ])
+  const categoryTotals = { GAMING: 0, FOOD: 0, BEVERAGE: 0, CIGARETTE: 0, OTHER: 0 }
+  const salesByPeriod = {}
+  let totalSales = 0
+  const rows = bills.flatMap((bill) => bill.items.map((item) => {
+    const categoryType = getItemCategoryType(item)
+    const amount = toNumber(item.lineTotal)
+    categoryTotals[categoryType] = roundMoney((categoryTotals[categoryType] || 0) + amount)
+    totalSales = roundMoney(totalSales + amount)
+    const businessDate = getBusinessDate(item.createdAt, env.BUSINESS_DAY_CUTOFF_HOUR)
+    const periodKey = period === 'year' ? businessDate.slice(0, 7) : businessDate
+    salesByPeriod[periodKey] = roundMoney((salesByPeriod[periodKey] || 0) + amount)
+    const payerNames = item.billPayer
+      ? [item.billPayer.name]
+      : item.payerShares.map((share) => share.billPayer.name)
+    return {
+      date: item.createdAt,
+      billNumber: bill.billNumber,
+      description: item.description,
+      categoryType,
+      quantity: toNumber(item.quantity),
+      amount,
+      payer: payerNames.join(', ') || bill.order?.reference || bill.payers.map((payer) => payer.name).join(', '),
+      method: getBillPaymentMethodLabel(bill),
+      status: bill.status,
+    }
+  }))
+  const paymentTotals = { CASH: 0, UPI: 0, CREDIT_CARD: 0 }
+  for (const payment of payments) {
+    if (payment.status !== 'SUCCEEDED' || payment.bill.status === 'VOID') continue
+    paymentTotals[payment.method] = roundMoney((paymentTotals[payment.method] || 0) + toNumber(payment.amount))
+  }
+  const totalExpenses = roundMoney(expenses.reduce((sum, expense) => sum + toNumber(expense.amount), 0))
+
+  return {
+    period: period || 'today',
+    from: reportBounds.start,
+    to: reportBounds.end,
+    totalSales,
+    categoryTotals,
+    paymentTotals,
+    totalExpenses,
+    net: roundMoney(totalSales - totalExpenses),
+    salesByPeriod,
+    outstanding: roundMoney(outstandingBills.reduce(
+      (sum, bill) => sum + Math.max(0, toNumber(bill.total) - toNumber(bill.amountPaid)),
+      0,
+    )),
+    rows,
+    exceptions: { voidBills: voidBills, reversedPayments },
+  }
+}
+
 export async function generateReport({ category, period, from, to, format }) {
   const allowed = ['overall', 'gaming', 'food', 'beverage', 'cigarette', 'other', 'expense', 'payment', 'outstanding', 'inventory', 'closing']
   if (!allowed.includes(category)) throw new HttpError(400, 'Unknown report category')

@@ -3,7 +3,7 @@ import { env } from '../config/env.js'
 import { HttpError } from '../utils/http-error.js'
 import { roundMoney, toNumber } from '../utils/money.js'
 import { getItemCategoryType } from '../utils/category-type.js'
-import { getBusinessDayBounds } from '../utils/time.js'
+import { getBusinessDayBounds, getBusinessPeriodBounds } from '../utils/time.js'
 import { validateClosingOverride } from './day-closing-rules.js'
 
 export async function listExpenseCategories() {
@@ -14,10 +14,15 @@ export async function createExpenseCategory(name) {
   return prisma.expenseCategory.create({ data: { name } })
 }
 
-export async function listExpenses({ date } = {}) {
+export async function listExpenses({ date, period } = {}) {
   const where = {}
   if (date) {
     const { start, end } = getBusinessDayBounds(date, env.BUSINESS_DAY_CUTOFF_HOUR)
+    where.spentAt = { gte: start, lte: end }
+  } else if (period) {
+    const { start, end } = getBusinessPeriodBounds(period, {
+      cutoffHour: env.BUSINESS_DAY_CUTOFF_HOUR,
+    })
     where.spentAt = { gte: start, lte: end }
   }
 
@@ -28,7 +33,7 @@ export async function listExpenses({ date } = {}) {
       createdBy: { select: { id: true, name: true } },
     },
     orderBy: { spentAt: 'desc' },
-    take: 80,
+    take: 500,
   })
 }
 
@@ -251,6 +256,7 @@ export async function computeDaySummary(dateString) {
     cashExpenses,
     upiExpenses,
     cardExpenses,
+    expenseCount: expenses.length,
     cashRefunds,
     openingCash,
     cashExpected,

@@ -13,6 +13,8 @@ import OrdersPage from './features/orders/OrdersPage'
 import QrOrderPage from './features/orders/QrOrderPage'
 import TeamPage from './features/team/TeamPage'
 import ReportsPage from './features/reports/ReportsPage'
+import LedgerPage from './features/reports/LedgerPage'
+import SettingsPage from './features/settings/SettingsPage'
 
 function AppRoutes() {
   const { user, loading, error } = useAuth()
@@ -47,7 +49,9 @@ function AppRoutes() {
           <Route path="bills" element={<BillsPage />} />
           <Route path="catalog" element={<CatalogPage />} />
           <Route path="finance" element={<FinancePage />} />
+          <Route path="ledger" element={user?.role === 'ADMIN' ? <LedgerPage /> : <Navigate to="/" replace />} />
           <Route path="reports" element={user?.role === 'ADMIN' ? <ReportsPage /> : <Navigate to="/" replace />} />
+          <Route path="settings" element={user?.role === 'ADMIN' ? <SettingsPage /> : <Navigate to="/" replace />} />
           <Route path="team" element={user?.role === 'ADMIN' ? <TeamPage /> : <Navigate to="/" replace />} />
         </Route>
       </Route>

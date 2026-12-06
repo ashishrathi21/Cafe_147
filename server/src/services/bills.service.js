@@ -164,6 +164,66 @@ export async function addBillItem(billId, data) {
   })
 }
 
+export async function addBillItems(billId, items) {
+  return prisma.$transaction(async (tx) => {
+    const bill = await tx.bill.findUnique({ where: { id: billId } })
+    if (!bill) throw new HttpError(404, 'Bill not found')
+    if (bill.status === 'VOID') throw new HttpError(400, 'Cannot add items to a voided bill')
+
+    const quantities = new Map()
+    for (const item of items) {
+      quantities.set(item.productId, (quantities.get(item.productId) || 0) + item.quantity)
+    }
+    const products = await tx.product.findMany({
+      where: { id: { in: [...quantities.keys()] }, isActive: true },
+    })
+    const productMap = new Map(products.map((product) => [product.id, product]))
+
+    for (const [productId, quantity] of quantities) {
+      const product = productMap.get(productId)
+      if (!product) throw new HttpError(404, 'One or more products are not available')
+      if (product.stockQuantity < quantity) {
+        throw new HttpError(400, `Insufficient stock for ${product.name} (${product.stockQuantity} left)`)
+      }
+    }
+
+    for (const [productId, quantity] of quantities) {
+      const product = productMap.get(productId)
+      const updated = await tx.product.updateMany({
+        where: { id: productId, isActive: true, stockQuantity: { gte: quantity } },
+        data: { stockQuantity: { decrement: quantity } },
+      })
+      if (updated.count !== 1) {
+        throw new HttpError(409, `Stock changed while adding ${product.name}; refresh and try again`)
+      }
+      await tx.inventoryStockMovement.create({
+        data: {
+          productId,
+          type: 'SALE',
+          quantity: -quantity,
+          balanceAfter: product.stockQuantity - quantity,
+          reason: `Counter items added to bill ${bill.billNumber}`,
+          createdById: null,
+        },
+      })
+      const unitPrice = toNumber(product.price)
+      await tx.billItem.create({
+        data: {
+          billId,
+          type: 'PRODUCT',
+          productId,
+          description: product.name,
+          quantity,
+          unitPrice,
+          lineTotal: roundMoney(unitPrice * quantity),
+        },
+      })
+    }
+
+    return recalculateBillFinancials(tx, billId)
+  })
+}
+
 export async function setBillPayers(billId, payers) {
   return prisma.$transaction(async (tx) => {
     const bill = await tx.bill.findUnique({ where: { id: billId }, include: { payers: true } })

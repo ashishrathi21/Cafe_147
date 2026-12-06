@@ -21,7 +21,7 @@ export const postExpenseCategory = asyncHandler(async (req, res) => {
 })
 
 export const getExpenses = asyncHandler(async (req, res) => {
-  const expenses = await listExpenses({ date: req.query.date })
+  const expenses = await listExpenses({ date: req.query.date, period: req.query.period })
   res.json({ expenses })
 })
 

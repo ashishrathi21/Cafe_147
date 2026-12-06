@@ -14,3 +14,7 @@ export const createOrderSchema = z.object({
 export const updateOrderStatusSchema = z.object({
   status: z.enum(['PENDING', 'PREPARING', 'READY', 'COMPLETED', 'CANCELLED']),
 })
+
+export const attachOrderToBillSchema = z.object({
+  billId: z.string().min(1),
+})

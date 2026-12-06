@@ -1,4 +1,4 @@
-import { createCounterOrder, createPublicOrder, listOrders, updateOrderStatus } from '../services/orders.service.js'
+import { attachOrderToBill, createCounterOrder, createPublicOrder, listOrders, updateOrderStatus } from '../services/orders.service.js'
 import { asyncHandler } from '../utils/money.js'
 
 export const postPublicOrder = asyncHandler(async (req, res) => {
@@ -19,4 +19,9 @@ export const postCounterOrder = asyncHandler(async (req, res) => {
 export const patchOrderStatus = asyncHandler(async (req, res) => {
   const order = await updateOrderStatus(req.params.id, req.validatedBody.status, req.user.id)
   res.json({ order })
+})
+
+export const postAttachOrderToBill = asyncHandler(async (req, res) => {
+  const result = await attachOrderToBill(req.params.id, req.validatedBody.billId)
+  res.json(result)
 })

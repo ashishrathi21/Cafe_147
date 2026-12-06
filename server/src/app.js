@@ -13,6 +13,7 @@ import gamingRoutes from './routes/gaming.routes.js'
 import ordersRoutes from './routes/orders.routes.js'
 import publicRoutes from './routes/public.routes.js'
 import reportsRoutes from './routes/reports.routes.js'
+import settingsRoutes from './routes/settings.routes.js'
 import usersRoutes from './routes/users.routes.js'
 
 export const app = express()
@@ -38,5 +39,6 @@ app.use('/api/orders', ordersRoutes)
 app.use('/api/bills', billsRoutes)
 app.use('/api/finance', financeRoutes)
 app.use('/api/reports', reportsRoutes)
+app.use('/api/settings', settingsRoutes)
 app.use((req, res) => res.status(404).json({ error: 'Route not found' }))
 app.use(errorHandler)
