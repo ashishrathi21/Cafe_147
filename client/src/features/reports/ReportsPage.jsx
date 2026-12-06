@@ -66,6 +66,7 @@ export default function ReportsPage() {
         <label className="text-sm font-medium text-slate-700">Period
           <select className="mt-1 block rounded-xl border border-slate-200 px-3 py-2" value={period} onChange={(e) => setPeriod(e.target.value)}>
             <option value="today">Today / Day</option>
+            <option value="yesterday">Yesterday</option>
             <option value="week">This Week</option>
             <option value="month">This Month</option>
             <option value="six-months">Last 6 Months</option>

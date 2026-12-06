@@ -3,13 +3,16 @@ import { prisma } from '../config/database.js'
 import { HttpError } from '../utils/http-error.js'
 import { roundMoney, toNumber } from '../utils/money.js'
 import { getItemCategoryType } from '../utils/category-type.js'
+import { calculateReportSummary, getBillPaymentMethodLabel } from './report-calculations.js'
 
 function periodBounds(period, from, to) {
   const now = new Date()
   let start
   let end = new Date(now)
-  if (period === 'today') {
-    start = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  if (period === 'today' || period === 'yesterday') {
+    const target = new Date(now.getFullYear(), now.getMonth(), now.getDate() + (period === 'yesterday' ? -1 : 0))
+    start = new Date(target.getFullYear(), target.getMonth(), target.getDate())
+    end = new Date(target.getFullYear(), target.getMonth(), target.getDate(), 23, 59, 59, 999)
   } else if (period === 'week') {
     start = new Date(now)
     start.setDate(now.getDate() - ((now.getDay() + 6) % 7))
@@ -26,82 +29,174 @@ function periodBounds(period, from, to) {
   } else {
     throw new HttpError(400, 'Select a report period or custom date range')
   }
-  end = new Date(end)
-  end.setHours(23, 59, 59, 999)
+  if (period !== 'custom' && period !== 'range' && period !== 'today' && period !== 'yesterday') {
+    end.setHours(23, 59, 59, 999)
+  }
   return { start, end }
 }
 
-function billRows(bills, categoryFilter) {
+function salesDetailRows(bills, categoryFilter) {
   return bills.flatMap((bill) => bill.items
-    .filter((item) => {
-      if (!categoryFilter) return true
-      if (categoryFilter === 'gaming') return getItemCategoryType(item) === 'GAMING'
-      if (categoryFilter === 'food') return getItemCategoryType(item) === 'FOOD'
-      if (categoryFilter === 'beverage') return getItemCategoryType(item) === 'BEVERAGE'
-      if (categoryFilter === 'cigarette') return getItemCategoryType(item) === 'CIGARETTE'
-      if (categoryFilter === 'other') return getItemCategoryType(item) === 'OTHER'
-      return true
-    })
-    .map((item) => ({
+    .filter((item) => !categoryFilter || getItemCategoryType(item).toLowerCase() === categoryFilter)
+    .map((item) => {
+      const payerNames = item.billPayer
+        ? [item.billPayer.name]
+        : item.payerShares.map((share) => share.billPayer.name)
+      return {
+        Date: item.createdAt,
+        'Transaction / Bill Number': bill.billNumber,
+        Category: item.type === 'GAMING' ? 'Gaming' : item.product?.category?.name || 'Other',
+        'Category Type': getItemCategoryType(item),
+        Description: item.description,
+        Amount: toNumber(item.lineTotal),
+        'Payment Method': getBillPaymentMethodLabel(bill),
+        'Payer / Customer': payerNames.join(', ') || bill.order?.reference || bill.payers.map((payer) => payer.name).join(', '),
+        'Staff Member': bill.createdBy?.name || '',
+        'Payment Status': bill.status,
+      }
+    }))
+}
+
+function paymentRows(payments) {
+  return payments.map((payment) => ({
+    Date: payment.createdAt,
+    'Transaction / Bill Number': payment.bill.billNumber,
+    'Payer Name': payment.billPayer?.name || 'Unassigned',
+    'Payment Method': payment.method,
+    Amount: toNumber(payment.amount),
+    Status: payment.status,
+    'Reference / Reversal Reason': payment.reversalReason || payment.reference || '',
+    'Received By': payment.receivedBy.name,
+  }))
+}
+
+function voidAndReversalRows(voidBills, reversedPayments) {
+  return [
+    ...voidBills.map((bill) => ({
       Date: bill.createdAt,
+      'Record Type': 'VOID BILL',
       'Transaction / Bill Number': bill.billNumber,
-      Category: categoryFilter || (item.type === 'GAMING' ? 'Gaming' : item.product?.category?.name || 'Sale'),
-      Description: item.description,
-      Amount: toNumber(item.lineTotal),
+      'Payer Name': bill.payers.map((payer) => payer.name).join(', '),
       'Payment Method': '',
-      'Payer / Customer': bill.payers.map((payer) => payer.name).join(', ') || bill.order?.reference || '',
-      'Staff Member': bill.createdBy?.name || '',
-      'Payment Status': bill.status,
-    })))
+      Amount: toNumber(bill.total),
+      Status: bill.status,
+      Reason: 'Voided bill',
+    })),
+    ...reversedPayments.map((payment) => ({
+      Date: payment.reversedAt || payment.createdAt,
+      'Record Type': 'REVERSED PAYMENT',
+      'Transaction / Bill Number': payment.bill.billNumber,
+      'Payer Name': payment.billPayer?.name || 'Unassigned',
+      'Payment Method': payment.method,
+      Amount: toNumber(payment.amount),
+      Status: payment.status,
+      Reason: payment.reversalReason || '',
+    })),
+  ]
+}
+
+function expenseDetailRows(expenses) {
+  return expenses.map((expense) => ({
+    Date: expense.spentAt,
+    'Transaction / Bill Number': expense.id,
+    Category: expense.category.name,
+    Description: expense.description,
+    Amount: toNumber(expense.amount),
+    'Payment Method': expense.method,
+    'Payer / Customer': '',
+    'Staff Member': expense.createdBy.name,
+    'Payment Status': 'RECORDED',
+  }))
+}
+
+function closingDetailRows(closings) {
+  return closings.flatMap((closing) => [
+    { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Sales', Amount: toNumber(closing.totalSales), 'Payment Method': '', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
+    { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Cash collected', Amount: toNumber(closing.cashCollected), 'Payment Method': 'CASH', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
+    { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'UPI collected', Amount: toNumber(closing.upiCollected), 'Payment Method': 'UPI', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
+    { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Credit card collected', Amount: toNumber(closing.cardCollected), 'Payment Method': 'CREDIT_CARD', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
+    { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Cash difference', Amount: toNumber(closing.cashDifference), 'Payment Method': 'CASH', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
+  ])
 }
 
 export async function generateReport({ category, period, from, to, format }) {
   const allowed = ['overall', 'gaming', 'food', 'beverage', 'cigarette', 'other', 'expense', 'payment', 'outstanding', 'inventory', 'closing']
   if (!allowed.includes(category)) throw new HttpError(400, 'Unknown report category')
   const { start, end } = periodBounds(period, from, to)
-  let rows = []
+  const dateRange = { gte: start, lte: end }
 
-  if (category === 'expense') {
-    const expenses = await prisma.expense.findMany({
-      where: { spentAt: { gte: start, lte: end } },
-      include: { category: true, createdBy: { select: { name: true } } },
-      orderBy: { spentAt: 'asc' },
-    })
-    rows = expenses.map((expense) => ({
-      Date: expense.spentAt,
-      'Transaction / Bill Number': expense.id,
-      Category: expense.category.name,
-      Description: expense.description,
-      Amount: toNumber(expense.amount),
-      'Payment Method': expense.method,
-      'Payer / Customer': '',
-      'Staff Member': expense.createdBy.name,
-      'Payment Status': 'RECORDED',
-    }))
-  } else if (category === 'payment') {
-    const payments = await prisma.payment.findMany({
-      where: { createdAt: { gte: start, lte: end } },
-      include: { bill: { select: { billNumber: true } }, receivedBy: { select: { name: true } } },
+  const [bills, outstandingBills, payments, reversedPayments, expenses, voidBills] = await Promise.all([
+    prisma.bill.findMany({
+      where: { status: { not: 'VOID' }, items: { some: { createdAt: dateRange } } },
+      include: {
+        items: {
+          where: { createdAt: dateRange },
+          include: {
+            product: { include: { category: true } },
+            billPayer: true,
+            payerShares: { include: { billPayer: true } },
+          },
+        },
+        payers: true,
+        payments: { where: { status: 'SUCCEEDED' }, select: { method: true, status: true } },
+        order: { select: { reference: true } },
+        createdBy: { select: { name: true } },
+      },
       orderBy: { createdAt: 'asc' },
-    })
-    rows = payments.map((payment) => ({
-      Date: payment.createdAt,
-      'Transaction / Bill Number': payment.bill.billNumber,
-      Category: 'Payment Collection',
-      Description: payment.status === 'REVERSED' ? `Reversed: ${payment.reversalReason || ''}` : 'Payment received',
-      Amount: toNumber(payment.amount),
-      'Payment Method': payment.method,
-      'Payer / Customer': '',
-      'Staff Member': payment.receivedBy.name,
-      'Payment Status': payment.status,
-    }))
-  } else if (category === 'outstanding') {
-    const bills = await prisma.bill.findMany({
-      where: { status: { in: ['UNPAID', 'PARTIALLY_PAID'] }, createdAt: { gte: start, lte: end } },
+    }),
+    prisma.bill.findMany({
+      where: { status: { in: ['UNPAID', 'PARTIALLY_PAID'] }, createdAt: dateRange },
       include: { payers: true, createdBy: { select: { name: true } } },
       orderBy: { createdAt: 'asc' },
-    })
-    rows = bills.map((bill) => ({
+    }),
+    prisma.payment.findMany({
+      where: { createdAt: dateRange },
+      include: {
+        bill: { select: { billNumber: true, status: true } },
+        billPayer: { select: { name: true } },
+        receivedBy: { select: { name: true } },
+      },
+      orderBy: { createdAt: 'asc' },
+    }),
+    prisma.payment.findMany({
+      where: {
+        status: 'REVERSED',
+        OR: [{ createdAt: dateRange }, { reversedAt: dateRange }],
+      },
+      include: {
+        bill: { select: { billNumber: true } },
+        billPayer: { select: { name: true } },
+      },
+      orderBy: { reversedAt: 'asc' },
+    }),
+    prisma.expense.findMany({
+      where: { spentAt: dateRange },
+      include: { category: true, createdBy: { select: { name: true } } },
+      orderBy: { spentAt: 'asc' },
+    }),
+    prisma.bill.findMany({
+      where: { status: 'VOID', createdAt: dateRange },
+      include: { payers: true },
+      orderBy: { createdAt: 'asc' },
+    }),
+  ])
+
+  const summaryRows = calculateReportSummary({
+    bills,
+    payments,
+    expenses,
+    outstandingBills,
+    period,
+  })
+  const exceptions = voidAndReversalRows(voidBills, reversedPayments)
+  let detailRows
+
+  if (category === 'expense') {
+    detailRows = expenseDetailRows(expenses)
+  } else if (category === 'payment') {
+    detailRows = paymentRows(payments)
+  } else if (category === 'outstanding') {
+    detailRows = outstandingBills.map((bill) => ({
       Date: bill.createdAt,
       'Transaction / Bill Number': bill.billNumber,
       Category: bill.source,
@@ -117,10 +212,11 @@ export async function generateReport({ category, period, from, to, format }) {
       include: { category: true },
       orderBy: [{ category: { name: 'asc' } }, { name: 'asc' }],
     })
-    rows = products.map((product) => ({
+    detailRows = products.map((product) => ({
       Date: product.updatedAt,
       'Transaction / Bill Number': product.sku || product.id,
       Category: product.category.name,
+      'Category Type': product.category.type,
       Description: product.name,
       Amount: toNumber(product.price),
       'Payment Method': '',
@@ -130,45 +226,36 @@ export async function generateReport({ category, period, from, to, format }) {
     }))
   } else if (category === 'closing') {
     const closings = await prisma.dayClosing.findMany({
-      where: { businessDate: { gte: start, lte: end } },
+      where: { businessDate: dateRange },
       include: { closedBy: { select: { name: true } } },
       orderBy: { businessDate: 'asc' },
     })
-    rows = closings.flatMap((closing) => [
-      { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Sales', Amount: toNumber(closing.totalSales), 'Payment Method': '', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
-      { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Cash collected', Amount: toNumber(closing.cashCollected), 'Payment Method': 'CASH', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
-      { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'UPI collected', Amount: toNumber(closing.upiCollected), 'Payment Method': 'UPI', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
-      { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Credit card collected', Amount: toNumber(closing.cardCollected), 'Payment Method': 'CREDIT_CARD', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
-      { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Cash difference', Amount: toNumber(closing.cashDifference), 'Payment Method': 'CASH', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
-    ])
+    detailRows = closingDetailRows(closings)
   } else {
-    const bills = await prisma.bill.findMany({
-      where: { createdAt: { gte: start, lte: end }, status: { not: 'VOID' } },
-      include: {
-        items: { include: { product: { include: { category: true } } } },
-        payers: true,
-        order: { select: { reference: true } },
-        createdBy: { select: { name: true } },
-      },
-      orderBy: { createdAt: 'asc' },
-    })
-    const filter = category === 'overall' ? null : category
-    rows = billRows(bills, filter)
+    detailRows = salesDetailRows(bills, category === 'overall' ? null : category)
   }
 
-  const sheet = XLSX.utils.json_to_sheet(rows)
+  const csvDetailRows = format === 'csv' ? [...detailRows, ...exceptions] : detailRows
   const workbook = XLSX.utils.book_new()
-  XLSX.utils.book_append_sheet(workbook, sheet, 'Report')
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(summaryRows), 'Summary')
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(detailRows), 'Sales Detail')
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(paymentRows(payments)), 'Payments')
+  XLSX.utils.book_append_sheet(workbook, XLSX.utils.json_to_sheet(exceptions), 'Voids & Reversals')
+
   const normalizedFormat = format === 'csv' ? 'csv' : 'xlsx'
-  const output = normalizedFormat === 'csv'
-    ? XLSX.write(workbook, { bookType: 'csv', type: 'buffer' })
-    : XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' })
-  const stamp = new Date().toISOString().slice(0, 10)
+  if (normalizedFormat === 'csv') {
+    const csvWorkbook = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(csvWorkbook, XLSX.utils.json_to_sheet(csvDetailRows), 'Sales Detail')
+    return {
+      buffer: XLSX.write(csvWorkbook, { bookType: 'csv', type: 'buffer' }),
+      filename: `cafe147-${category}-${new Date().toISOString().slice(0, 10)}.csv`,
+      mimeType: 'text/csv; charset=utf-8',
+    }
+  }
+
   return {
-    buffer: output,
-    filename: `cafe147-${category}-${stamp}.${normalizedFormat}`,
-    mimeType: normalizedFormat === 'csv'
-      ? 'text/csv; charset=utf-8'
-      : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    buffer: XLSX.write(workbook, { bookType: 'xlsx', type: 'buffer' }),
+    filename: `cafe147-${category}-${new Date().toISOString().slice(0, 10)}.xlsx`,
+    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   }
 }
