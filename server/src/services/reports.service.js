@@ -87,7 +87,11 @@ function closingDetailRows(closings) {
     { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Cash collected', Amount: toNumber(closing.cashCollected), 'Payment Method': 'CASH', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
     { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'UPI collected', Amount: toNumber(closing.upiCollected), 'Payment Method': 'UPI', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
     { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Credit card collected', Amount: toNumber(closing.cardCollected), 'Payment Method': 'CREDIT_CARD', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
+    { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Other sales', Amount: toNumber(closing.otherSales), 'Payment Method': '', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
     { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Cash difference', Amount: toNumber(closing.cashDifference), 'Payment Method': 'CASH', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
+    ...(closing.overrideReason
+      ? [{ Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Gaming-session override reason', Amount: '', 'Payment Method': '', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': closing.overrideReason }]
+      : []),
   ])
 }
 

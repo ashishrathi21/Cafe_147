@@ -402,6 +402,7 @@ model DayClosing {
   cashExpected      Decimal  @db.Decimal(12, 2)
   actualCashCounted Decimal  @db.Decimal(12, 2)
   cashDifference    Decimal  @db.Decimal(12, 2)
+  overrideReason    String?
   closedById        String
   createdAt         DateTime @default(now())
   closedBy          User     @relation("ClosingCreatedBy", fields: [closedById], references: [id], onDelete: Restrict)

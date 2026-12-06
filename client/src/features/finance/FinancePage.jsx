@@ -20,6 +20,7 @@ export default function FinancePage() {
   const [form, setForm] = useState(EMPTY_FORM)
   const [actualCashCounted, setActualCashCounted] = useState('')
   const [openingCash, setOpeningCash] = useState('')
+  const [closingOverrideReason, setClosingOverrideReason] = useState('')
   const [newCategory, setNewCategory] = useState('')
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
@@ -126,8 +127,10 @@ export default function FinancePage() {
         businessDate: summary.businessDate,
         actualCashCounted: Number(actualCashCounted),
         openingCash: Number(openingCash || 0),
+        overrideReason: closingOverrideReason || undefined,
       })
       setActualCashCounted('')
+      setClosingOverrideReason('')
       setNotice('Day closing recorded successfully.')
       await loadData()
     } catch (requestError) {
@@ -270,6 +273,29 @@ export default function FinancePage() {
               )}
 
               <div className="mt-6 border-t border-slate-100 pt-5">
+                <h3 className="mb-3 text-sm font-semibold text-slate-900">Outstanding bills · {summary.businessDate}</h3>
+                {summary.outstandingBills.length === 0 ? (
+                  <p className="text-sm text-slate-500">No unpaid or partially paid bills created on this business date.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {summary.outstandingBills.map((bill) => (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50/50 p-3" key={bill.id}>
+                        <div className="flex flex-wrap justify-between gap-2 text-sm">
+                          <span className="font-semibold text-slate-900">{bill.billNumber} · {bill.status}</span>
+                          <span className="font-semibold text-slate-900">{formatCurrency(bill.remaining)} due</span>
+                        </div>
+                        <p className="mt-1 text-xs text-slate-600">
+                          Payers: {bill.payerNames.join(', ') || 'Unassigned'}
+                          {bill.responsiblePayerNames.length > 0 && ` · Responsible: ${bill.responsiblePayerNames.join(', ')}`}
+                        </p>
+                        {bill.gamingSession && <p className="mt-1 text-xs text-slate-500">{bill.gamingSession}</p>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-6 border-t border-slate-100 pt-5">
                 <h3 className="text-sm font-semibold text-slate-900">Close the day</h3>
                 {summary.existingClosing ? (
                   <p className="mt-2 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-800">
@@ -279,6 +305,30 @@ export default function FinancePage() {
                   <p className="mt-2 text-sm text-slate-500">An administrator can record the final cash count.</p>
                 ) : (
                   <form className="mt-3 flex flex-wrap gap-2" onSubmit={handleCloseDay}>
+                    {summary.endedUnpaidGamingSessions.length > 0 && (
+                      <div className="w-full rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-900">
+                        <p className="font-semibold">Ended gaming sessions still have unpaid balances:</p>
+                        <ul className="mt-2 list-inside list-disc space-y-1 text-xs">
+                          {summary.endedUnpaidGamingSessions.map((session) => (
+                            <li key={session.id}>
+                              {session.gameType} · {session.resourceLabel} · {session.billNumber} · {formatCurrency(session.remaining)} due ·
+                              {' '}responsible: {session.responsiblePayerNames.join(', ') || session.payerNames.join(', ') || 'Unassigned'}
+                            </li>
+                          ))}
+                        </ul>
+                        <label className="mt-3 block text-xs font-semibold">
+                          Admin override reason (required to close)
+                          <textarea
+                            className="mt-1 w-full rounded-lg border border-rose-200 bg-white px-3 py-2 text-sm font-normal"
+                            maxLength="200"
+                            minLength="3"
+                            onChange={(event) => setClosingOverrideReason(event.target.value)}
+                            required
+                            value={closingOverrideReason}
+                          />
+                        </label>
+                      </div>
+                    )}
                     <input
                       aria-label="Opening cash"
                       className="min-w-32 rounded-xl border border-slate-200 px-3 py-2 text-sm"
@@ -300,7 +350,11 @@ export default function FinancePage() {
                       type="number"
                       value={actualCashCounted}
                     />
-                    <button className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60" disabled={submitting} type="submit">
+                    <button
+                      className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                      disabled={submitting || (summary.endedUnpaidGamingSessions.length > 0 && closingOverrideReason.trim().length < 3)}
+                      type="submit"
+                    >
                       Close day
                     </button>
                   </form>
@@ -315,7 +369,7 @@ export default function FinancePage() {
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
-                    <tr><th className="py-2 pr-4">Date</th><th className="py-2 pr-4">Sales</th><th className="py-2 pr-4">Expected</th><th className="py-2 pr-4">Counted</th><th className="py-2 pr-4">Difference</th><th className="py-2">Closed by</th></tr>
+                    <tr><th className="py-2 pr-4">Date</th><th className="py-2 pr-4">Sales</th><th className="py-2 pr-4">Expected</th><th className="py-2 pr-4">Counted</th><th className="py-2 pr-4">Difference</th><th className="py-2 pr-4">Closing note</th><th className="py-2">Closed by</th></tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {closings.map((closing) => (
@@ -325,6 +379,7 @@ export default function FinancePage() {
                         <td className="py-3 pr-4">{formatCurrency(closing.cashExpected)}</td>
                         <td className="py-3 pr-4">{formatCurrency(closing.actualCashCounted)}</td>
                         <td className={`py-3 pr-4 font-medium ${Number(closing.cashDifference) < 0 ? 'text-rose-700' : 'text-slate-900'}`}>{formatCurrency(closing.cashDifference)}</td>
+                        <td className="py-3 pr-4 text-xs text-slate-600">{closing.overrideReason || '—'}</td>
                         <td className="py-3">{closing.closedBy.name}</td>
                       </tr>
                     ))}

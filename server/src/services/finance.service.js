@@ -4,6 +4,7 @@ import { HttpError } from '../utils/http-error.js'
 import { roundMoney, toNumber } from '../utils/money.js'
 import { getItemCategoryType } from '../utils/category-type.js'
 import { getBusinessDayBounds } from '../utils/time.js'
+import { validateClosingOverride } from './day-closing-rules.js'
 
 export async function listExpenseCategories() {
   return prisma.expenseCategory.findMany({ orderBy: { name: 'asc' } })
@@ -67,25 +68,77 @@ export async function updateExpense(id, data, userId) {
 export async function computeDaySummary(dateString) {
   const { start, end, businessDate } = getBusinessDayBounds(dateString, env.BUSINESS_DAY_CUTOFF_HOUR)
 
-  const [bills, payments, reversedPayments, expenses, existingClosing] = await Promise.all([
+  const [salesBills, outstandingBills, payments, reversedPayments, expenses, endedUnpaidGamingSessions, existingClosing] = await Promise.all([
     prisma.bill.findMany({
-      where: { createdAt: { gte: start, lte: end }, status: { not: 'VOID' } },
+      where: {
+        status: { not: 'VOID' },
+        items: { some: { createdAt: { gte: start, lte: end } } },
+      },
       include: {
         items: {
+          where: { createdAt: { gte: start, lte: end } },
           include: {
             product: { include: { category: { select: { type: true } } } },
           },
         },
       },
     }),
+    prisma.bill.findMany({
+      where: {
+        createdAt: { gte: start, lte: end },
+        status: { in: ['UNPAID', 'PARTIALLY_PAID'] },
+      },
+      include: {
+        payers: { select: { id: true, name: true, allocated: true } },
+        gamingSession: {
+          select: {
+            gameType: true,
+            resourceLabel: true,
+            endedAt: true,
+            players: {
+              where: { isResponsibleForCharge: true },
+              select: { displayName: true },
+            },
+          },
+        },
+      },
+      orderBy: { createdAt: 'asc' },
+    }),
     prisma.payment.findMany({
-      where: { createdAt: { gte: start, lte: end }, status: 'SUCCEEDED' },
+      where: {
+        createdAt: { gte: start, lte: end },
+        status: 'SUCCEEDED',
+        bill: { is: { status: { not: 'VOID' } } },
+      },
     }),
     prisma.payment.findMany({
       where: { reversedAt: { gte: start, lte: end }, status: 'REVERSED' },
     }),
     prisma.expense.findMany({
       where: { spentAt: { gte: start, lte: end } },
+    }),
+    prisma.gamingSession.findMany({
+      where: {
+        status: 'COMPLETED',
+        endedAt: { gte: start, lte: end },
+        bill: { is: { status: { in: ['UNPAID', 'PARTIALLY_PAID'] } } },
+      },
+      include: {
+        players: {
+          where: { isResponsibleForCharge: true },
+          select: { displayName: true },
+        },
+        bill: {
+          select: {
+            billNumber: true,
+            status: true,
+            total: true,
+            amountPaid: true,
+            payers: { select: { name: true } },
+          },
+        },
+      },
+      orderBy: { endedAt: 'asc' },
     }),
     prisma.dayClosing.findUnique({
       where: { businessDate },
@@ -101,14 +154,10 @@ export async function computeDaySummary(dateString) {
   let totalSales = 0
   let outstanding = 0
 
-  for (const bill of bills) {
-    const billTotal = toNumber(bill.total)
-    const billPaid = toNumber(bill.amountPaid)
-    totalSales = roundMoney(totalSales + billTotal)
-    outstanding = roundMoney(outstanding + Math.max(0, billTotal - billPaid))
-
+  for (const bill of salesBills) {
     for (const item of bill.items) {
       const amount = toNumber(item.lineTotal)
+      totalSales = roundMoney(totalSales + amount)
       const categoryType = getItemCategoryType(item)
       if (categoryType === 'GAMING') {
         gamingSales = roundMoney(gamingSales + amount)
@@ -123,6 +172,25 @@ export async function computeDaySummary(dateString) {
       }
     }
   }
+
+  const visibleOutstandingBills = outstandingBills.map((bill) => {
+    const remaining = roundMoney(Math.max(0, toNumber(bill.total) - toNumber(bill.amountPaid)))
+    outstanding = roundMoney(outstanding + remaining)
+    return {
+      id: bill.id,
+      billNumber: bill.billNumber,
+      source: bill.source,
+      status: bill.status,
+      total: toNumber(bill.total),
+      amountPaid: toNumber(bill.amountPaid),
+      remaining,
+      payerNames: bill.payers.map((payer) => payer.name),
+      gamingSession: bill.gamingSession
+        ? `${bill.gamingSession.gameType} · ${bill.gamingSession.resourceLabel}`
+        : null,
+      responsiblePayerNames: bill.gamingSession?.players.map((player) => player.displayName) || [],
+    }
+  })
 
   let cashCollected = 0
   let upiCollected = 0
@@ -161,6 +229,20 @@ export async function computeDaySummary(dateString) {
     cigaretteSales,
     otherSales,
     totalSales,
+    outstandingBills: visibleOutstandingBills,
+    endedUnpaidGamingSessions: endedUnpaidGamingSessions.map((session) => ({
+      id: session.id,
+      gameType: session.gameType,
+      resourceLabel: session.resourceLabel,
+      endedAt: session.endedAt,
+      billNumber: session.bill.billNumber,
+      billStatus: session.bill.status,
+      total: toNumber(session.bill.total),
+      amountPaid: toNumber(session.bill.amountPaid),
+      remaining: roundMoney(Math.max(0, toNumber(session.bill.total) - toNumber(session.bill.amountPaid))),
+      responsiblePayerNames: session.players.map((player) => player.displayName),
+      payerNames: session.bill.payers.map((payer) => payer.name),
+    })),
     cashCollected,
     upiCollected,
     cardCollected,
@@ -184,11 +266,12 @@ export async function listDayClosings() {
   })
 }
 
-export async function createDayClosing({ businessDate, actualCashCounted, openingCash = 0 }, userId) {
+export async function createDayClosing({ businessDate, actualCashCounted, openingCash = 0, overrideReason }, userId) {
   const summary = await computeDaySummary(businessDate)
   if (summary.existingClosing) {
     throw new HttpError(409, `Day closing for ${businessDate} has already been recorded`)
   }
+  validateClosingOverride(summary.endedUnpaidGamingSessions, overrideReason)
 
   const { businessDate: dateRecord } = getBusinessDayBounds(businessDate, env.BUSINESS_DAY_CUTOFF_HOUR)
   const normalizedOpeningCash = roundMoney(openingCash)
@@ -217,6 +300,7 @@ export async function createDayClosing({ businessDate, actualCashCounted, openin
       cashExpected: normalizedCashExpected,
       actualCashCounted: roundMoney(actualCashCounted),
       cashDifference,
+      overrideReason: overrideReason?.trim() || null,
       closedById: userId,
     },
     include: { closedBy: { select: { id: true, name: true } } },
