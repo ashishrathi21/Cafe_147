@@ -18,6 +18,20 @@ enum GameType {
   PLAYSTATION
 }
 
+enum GamingResourceStatus {
+  AVAILABLE
+  PLAYING
+  RESERVED
+  MAINTENANCE
+  INACTIVE
+}
+
+enum GamingReservationStatus {
+  RESERVED
+  CANCELLED
+  STARTED
+}
+
 enum GamingPricingMode {
   TIME_BASED
   FIXED
@@ -47,6 +61,7 @@ enum BillSource {
   GAMING_SESSION
   COUNTER_SALE
   QR_ORDER
+  GROUP_TAB
 }
 
 enum BillItemType {
@@ -58,6 +73,7 @@ enum BillItemType {
 enum CategoryType {
   FOOD
   BEVERAGE
+  SNACK
   CIGARETTE
   OTHER
 }
@@ -81,6 +97,14 @@ enum OrderStatus {
   CANCELLED
 }
 
+enum InventoryMovementType {
+  STOCK_ADDITION
+  STOCK_DEDUCTION
+  DAMAGED
+  SALE
+  MANUAL_ADJUSTMENT
+}
+
 model User {
   id               String          @id @default(cuid())
   name             String
@@ -97,62 +121,126 @@ model User {
   createdExpenses  Expense[]       @relation("ExpenseCreatedBy")
   updatedExpenses  Expense[]       @relation("ExpenseUpdatedBy")
   dayClosings      DayClosing[]    @relation("ClosingCreatedBy")
+  auditLogs        AuditLog[]
+  createdReservations GamingReservation[] @relation("ReservationCreatedBy")
+  startedMaintenances GamingResourceMaintenance[] @relation("MaintenanceStartedBy")
+  endedMaintenances   GamingResourceMaintenance[] @relation("MaintenanceEndedBy")
 
   @@index([role, isActive])
   @@map("users")
 }
 
+model CafeTable {
+  id          String   @id @default(cuid())
+  tableNumber Int      @unique
+  name        String
+  code        String   @unique
+  area        String   @default("Main Floor")
+  qrEnabled   Boolean  @default(true)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  orders      Order[]
+  bills       Bill[]
+
+  @@index([isActive, qrEnabled])
+  @@map("cafe_tables")
+}
+
+model GamingResource {
+  id            String                       @id @default(cuid())
+  name          String                       @unique
+  gameType      GameType
+  displayOrder  Int                          @default(0)
+  status        GamingResourceStatus         @default(AVAILABLE)
+  isActive      Boolean                      @default(true)
+  createdAt     DateTime                     @default(now())
+  updatedAt     DateTime                     @updatedAt
+  sessions      GamingSession[]
+  reservations  GamingReservation[]
+  maintenances  GamingResourceMaintenance[]
+
+  @@index([gameType, isActive])
+  @@map("gaming_resources")
+}
+
+model GamingPackage {
+  id                      String          @id @default(cuid())
+  code                    String          @unique
+  gameType                GameType
+  name                    String
+  durationMinutes         Int
+  maxPlayers              Int?
+  controllerCount         Int?
+  basePrice               Decimal         @db.Decimal(12, 2)
+  peakPrice               Decimal?        @db.Decimal(12, 2)
+  extraPlayerCharge       Decimal         @default(0) @db.Decimal(12, 2)
+  extraPlayerApplies      Boolean         @default(false)
+  overtimeRatePerInterval Decimal?        @db.Decimal(12, 2)
+  overtimeIntervalMinutes Int?
+  isFrameBased            Boolean         @default(false)
+  displayOrder            Int             @default(0)
+  isActive                Boolean         @default(true)
+  createdAt               DateTime        @default(now())
+  updatedAt               DateTime        @updatedAt
+  sessions                GamingSession[]
+
+  @@index([gameType, isActive, displayOrder])
+  @@map("gaming_packages")
+}
+
 model Category {
-  id        String    @id @default(cuid())
-  name      String    @unique
-  type      CategoryType @default(OTHER)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  products  Product[]
+  id                 String       @id @default(cuid())
+  name               String       @unique
+  type               CategoryType @default(OTHER)
+  displayOrder       Int          @default(0)
+  isActive           Boolean      @default(true)
+  publicOrderEnabled Boolean      @default(true)
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+  products           Product[]
 
   @@map("categories")
 }
 
 model Product {
-  id                 String      @id @default(cuid())
-  categoryId         String
-  name               String
-  description        String?
-  sku                String?     @unique
-  price              Decimal     @db.Decimal(12, 2)
-  stockQuantity      Int         @default(0)
-  lowStockThreshold  Int         @default(0)
-  publicOrderEnabled Boolean     @default(false)
-  isActive           Boolean     @default(true)
-  createdAt          DateTime    @default(now())
-  updatedAt          DateTime    @updatedAt
-  category           Category    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  billItems          BillItem[]
-  orderItems         OrderItem[]
-  stockMovements     InventoryStockMovement[]
+  id                  String                   @id @default(cuid())
+  categoryId          String
+  name                String
+  description         String?
+  sku                 String?                  @unique
+  imageUrl            String?
+  price               Decimal                  @db.Decimal(12, 2)
+  costPrice           Decimal?                 @db.Decimal(12, 2)
+  stockTracked        Boolean                  @default(true)
+  stockQuantity       Int                      @default(0)
+  lowStockThreshold   Int                      @default(0)
+  publicOrderEnabled  Boolean                  @default(false)
+  counterOrderEnabled Boolean                  @default(true)
+  isActive            Boolean                  @default(true)
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
+  category            Category                 @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  billItems           BillItem[]
+  orderItems          OrderItem[]
+  stockMovements      InventoryStockMovement[]
 
   @@index([categoryId, isActive])
   @@index([publicOrderEnabled, isActive])
   @@map("products")
 }
 
-enum InventoryMovementType {
-  STOCK_ADDITION
-  STOCK_DEDUCTION
-  SALE
-  MANUAL_ADJUSTMENT
-}
-
 model InventoryStockMovement {
-  id          String                @id @default(cuid())
-  productId   String
-  type        InventoryMovementType
-  quantity    Int
+  id           String                @id @default(cuid())
+  productId    String
+  type         InventoryMovementType
+  quantity     Int
   balanceAfter Int
-  reason      String?
-  createdById String?
-  createdAt   DateTime              @default(now())
-  product     Product               @relation(fields: [productId], references: [id], onDelete: Restrict)
+  reason       String?
+  supplierNote String?
+  createdById  String?
+  createdAt    DateTime              @default(now())
+  product      Product               @relation(fields: [productId], references: [id], onDelete: Restrict)
 
   @@index([productId, createdAt])
   @@map("inventory_stock_movements")
@@ -177,7 +265,18 @@ model GamingPricingRule {
 model GamingSession {
   id                             String                @id @default(cuid())
   gameType                       GameType
+  resourceId                     String?
   resourceLabel                  String
+  packageId                      String?
+  reservationId                  String?               @unique
+  packageNameSnapshot            String?
+  allottedMinutesSnapshot        Int?
+  maxPlayersSnapshot             Int?
+  controllerCountSnapshot        Int?
+  extraPlayerChargeSnapshot      Decimal?              @db.Decimal(12, 2)
+  overtimeRateSnapshot           Decimal?              @db.Decimal(12, 2)
+  overtimeIntervalSnapshot       Int?
+  peakApplied                    Boolean               @default(false)
   playerGroup                    String?
   startedAt                      DateTime              @default(now())
   endedAt                        DateTime?
@@ -190,17 +289,65 @@ model GamingSession {
   minimumChargeSnapshot          Decimal?              @db.Decimal(12, 2)
   fixedPriceSnapshot             Decimal?              @db.Decimal(12, 2)
   calculatedCharge               Decimal?              @db.Decimal(12, 2)
+  extraChargeTotal               Decimal               @default(0) @db.Decimal(12, 2)
+  extraChargeReason              String?
+  gameSwitchesCount              Int                   @default(0)
+  gameSwitchOverrideById         String?
+  currentGameTitle               String?
   notes                          String?
+  billId                         String?
   createdById                    String
   createdAt                      DateTime              @default(now())
   updatedAt                      DateTime              @updatedAt
+  resource                       GamingResource?       @relation(fields: [resourceId], references: [id], onDelete: SetNull)
+  package                        GamingPackage?        @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  reservation                    GamingReservation?    @relation(fields: [reservationId], references: [id], onDelete: SetNull)
+  tab                            Bill?                 @relation("TabSessions", fields: [billId], references: [id], onDelete: SetNull)
   createdBy                      User                  @relation("SessionCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   players                        GamingPlayer[]
   bill                           Bill?
 
   @@index([status, startedAt])
   @@index([gameType, startedAt])
+  @@index([billId])
   @@map("gaming_sessions")
+}
+
+model GamingReservation {
+  id            String                   @id @default(cuid())
+  resourceId    String
+  customerName  String
+  reservedFor   DateTime
+  durationMinutes Int
+  notes         String?
+  status        GamingReservationStatus  @default(RESERVED)
+  createdById   String
+  cancelledAt   DateTime?
+  startedAt     DateTime?
+  createdAt     DateTime                 @default(now())
+  updatedAt     DateTime                 @updatedAt
+  resource      GamingResource           @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  createdBy     User                     @relation("ReservationCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  session       GamingSession?
+
+  @@index([resourceId, status, reservedFor])
+  @@map("gaming_reservations")
+}
+
+model GamingResourceMaintenance {
+  id          String         @id @default(cuid())
+  resourceId  String
+  reason      String
+  startedAt   DateTime       @default(now())
+  endedAt     DateTime?
+  startedById String
+  endedById   String?
+  resource    GamingResource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  startedBy   User           @relation("MaintenanceStartedBy", fields: [startedById], references: [id], onDelete: Restrict)
+  endedBy     User?          @relation("MaintenanceEndedBy", fields: [endedById], references: [id], onDelete: SetNull)
+
+  @@index([resourceId, endedAt])
+  @@map("gaming_resource_maintenances")
 }
 
 model GamingPlayer {
@@ -219,45 +366,55 @@ model GamingPlayer {
 }
 
 model Bill {
-  id              String         @id @default(cuid())
-  billNumber      String         @unique
+  id              String          @id @default(cuid())
+  billNumber      String          @unique
+  tabName         String?
+  tableId         String?
   source          BillSource
-  gamingSessionId String?        @unique
-  orderId         String?        @unique
-  status          BillStatus     @default(UNPAID)
-  subtotal        Decimal        @db.Decimal(12, 2)
-  total           Decimal        @db.Decimal(12, 2)
-  amountPaid      Decimal        @default(0) @db.Decimal(12, 2)
+  gamingSessionId String?         @unique
+  orderId         String?         @unique
+  status          BillStatus      @default(UNPAID)
+  subtotal        Decimal         @db.Decimal(12, 2)
+  total           Decimal         @db.Decimal(12, 2)
+  amountPaid      Decimal         @default(0) @db.Decimal(12, 2)
+  writeOffAmount  Decimal         @default(0) @db.Decimal(12, 2)
+  writeOffReason  String?
+  closedAt        DateTime?
+  closedById      String?
   createdById     String
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
-  gamingSession   GamingSession? @relation(fields: [gamingSessionId], references: [id], onDelete: Restrict)
-  order           Order?         @relation(fields: [orderId], references: [id], onDelete: Restrict)
-  createdBy       User           @relation("BillCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  table           CafeTable?      @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  gamingSession   GamingSession?  @relation(fields: [gamingSessionId], references: [id], onDelete: Restrict)
+  sessions        GamingSession[] @relation("TabSessions")
+  order           Order?          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  orders          Order[]         @relation("TabOrders")
+  createdBy       User            @relation("BillCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   items           BillItem[]
   payers          BillPayer[]
   payments        Payment[]
 
   @@index([status, createdAt])
   @@index([source, createdAt])
+  @@index([tableId])
   @@map("bills")
 }
 
 model BillItem {
-  id             String                 @id @default(cuid())
-  billId         String
-  billPayerId    String?
-  type           BillItemType
-  productId      String?
-  description    String
-  quantity       Decimal                @db.Decimal(12, 3)
-  unitPrice      Decimal                @db.Decimal(12, 2)
-  lineTotal      Decimal                @db.Decimal(12, 2)
-  createdAt      DateTime               @default(now())
-  bill           Bill                   @relation(fields: [billId], references: [id], onDelete: Cascade)
-  billPayer      BillPayer?             @relation("AssignedBillItems", fields: [billPayerId], references: [id], onDelete: SetNull)
-  payerShares    BillItemPayerShare[]
-  product        Product?               @relation(fields: [productId], references: [id], onDelete: Restrict)
+  id          String               @id @default(cuid())
+  billId      String
+  billPayerId String?
+  type        BillItemType
+  productId   String?
+  description String
+  quantity    Decimal              @db.Decimal(12, 3)
+  unitPrice   Decimal              @db.Decimal(12, 2)
+  lineTotal   Decimal              @db.Decimal(12, 2)
+  createdAt   DateTime             @default(now())
+  bill        Bill                 @relation(fields: [billId], references: [id], onDelete: Cascade)
+  billPayer   BillPayer?           @relation("AssignedBillItems", fields: [billPayerId], references: [id], onDelete: SetNull)
+  payerShares BillItemPayerShare[]
+  product     Product?             @relation(fields: [productId], references: [id], onDelete: Restrict)
 
   @@index([billId])
   @@index([billPayerId])
@@ -266,15 +423,15 @@ model BillItem {
 }
 
 model BillPayer {
-  id        String    @id @default(cuid())
-  billId    String
-  name      String
-  allocated Decimal   @default(0) @db.Decimal(12, 2)
-  createdAt DateTime  @default(now())
-  bill      Bill      @relation(fields: [billId], references: [id], onDelete: Cascade)
-  payments  Payment[]
-  billItems BillItem[] @relation("AssignedBillItems")
-  itemShares BillItemPayerShare[]
+  id           String               @id @default(cuid())
+  billId       String
+  name         String
+  allocated    Decimal              @default(0) @db.Decimal(12, 2)
+  createdAt    DateTime             @default(now())
+  bill         Bill                 @relation(fields: [billId], references: [id], onDelete: Cascade)
+  payments     Payment[]
+  billItems    BillItem[]           @relation("AssignedBillItems")
+  itemShares   BillItemPayerShare[]
   gamingPlayer GamingPlayer?
 
   @@index([billId])
@@ -319,17 +476,24 @@ model Payment {
 }
 
 model Order {
-  id           String      @id @default(cuid())
-  orderNumber  String      @unique
-  reference    String?
-  status       OrderStatus @default(PENDING)
-  customerNote String?
-  createdAt    DateTime    @default(now())
-  updatedAt    DateTime    @updatedAt
-  items        OrderItem[]
-  bill         Bill?
+  id             String      @id @default(cuid())
+  orderNumber    String      @unique
+  tableId        String?
+  attachedBillId String?
+  reference      String?
+  status         OrderStatus @default(PENDING)
+  stockDeducted  Boolean     @default(false)
+  customerNote   String?
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+  table          CafeTable?  @relation(fields: [tableId], references: [id], onDelete: SetNull)
+  attachedTab    Bill?       @relation("TabOrders", fields: [attachedBillId], references: [id], onDelete: SetNull)
+  items          OrderItem[]
+  bill           Bill?
 
   @@index([status, createdAt])
+  @@index([tableId])
+  @@index([attachedBillId])
   @@map("orders")
 }
 
@@ -381,55 +545,90 @@ model Expense {
 }
 
 model DayClosing {
-  id                String   @id @default(cuid())
-  businessDate      DateTime @unique @db.Date
-  gamingSales       Decimal  @db.Decimal(12, 2)
-  foodSales         Decimal  @db.Decimal(12, 2)
-  beverageSales     Decimal  @db.Decimal(12, 2)
-  cigaretteSales    Decimal  @db.Decimal(12, 2)
-  otherSales        Decimal  @default(0) @db.Decimal(12, 2)
-  totalSales        Decimal  @db.Decimal(12, 2)
-  openingCash       Decimal  @default(0) @db.Decimal(12, 2)
-  cashCollected     Decimal  @db.Decimal(12, 2)
-  upiCollected      Decimal  @db.Decimal(12, 2)
-  cardCollected     Decimal  @default(0) @db.Decimal(12, 2)
-  outstanding       Decimal  @db.Decimal(12, 2)
-  totalExpenses     Decimal  @db.Decimal(12, 2)
-  cashExpenses      Decimal  @default(0) @db.Decimal(12, 2)
-  upiExpenses       Decimal  @default(0) @db.Decimal(12, 2)
-  cardExpenses      Decimal  @default(0) @db.Decimal(12, 2)
-  cashRefunds       Decimal  @default(0) @db.Decimal(12, 2)
-  cashExpected      Decimal  @db.Decimal(12, 2)
-  actualCashCounted Decimal  @db.Decimal(12, 2)
-  cashDifference    Decimal  @db.Decimal(12, 2)
+  id                String                 @id @default(cuid())
+  businessDate      DateTime               @unique @db.Date
+  status            String                 @default("CLOSED")
+  gamingSales       Decimal                @db.Decimal(12, 2)
+  foodSales         Decimal                @db.Decimal(12, 2)
+  beverageSales     Decimal                @db.Decimal(12, 2)
+  snackSales        Decimal                @default(0) @db.Decimal(12, 2)
+  cigaretteSales    Decimal                @db.Decimal(12, 2)
+  otherSales        Decimal                @default(0) @db.Decimal(12, 2)
+  totalSales        Decimal                @db.Decimal(12, 2)
+  openingCash       Decimal                @default(0) @db.Decimal(12, 2)
+  cashCollected     Decimal                @db.Decimal(12, 2)
+  upiCollected      Decimal                @db.Decimal(12, 2)
+  cardCollected     Decimal                @default(0) @db.Decimal(12, 2)
+  outstanding       Decimal                @db.Decimal(12, 2)
+  totalExpenses     Decimal                @db.Decimal(12, 2)
+  cashExpenses      Decimal                @default(0) @db.Decimal(12, 2)
+  upiExpenses       Decimal                @default(0) @db.Decimal(12, 2)
+  cardExpenses      Decimal                @default(0) @db.Decimal(12, 2)
+  cashRefunds       Decimal                @default(0) @db.Decimal(12, 2)
+  cashExpected      Decimal                @db.Decimal(12, 2)
+  actualCashCounted Decimal                @db.Decimal(12, 2)
+  cashDifference    Decimal                @db.Decimal(12, 2)
+  discrepancyReason String?
   overrideReason    String?
+  reopenedAt        DateTime?
+  reopenedById      String?
+  reopenReason      String?
   closedById        String
-  createdAt         DateTime @default(now())
-  closedBy          User     @relation("ClosingCreatedBy", fields: [closedById], references: [id], onDelete: Restrict)
+  createdAt         DateTime               @default(now())
+  closedBy          User                   @relation("ClosingCreatedBy", fields: [closedById], references: [id], onDelete: Restrict)
   corrections       DayClosingCorrection[]
 
   @@map("day_closings")
 }
 
 model BusinessSettings {
-  id                 String   @id @default("default")
-  upiId              String?
-  defaultOpeningCash Decimal  @default(0) @db.Decimal(12, 2)
-  updatedAt          DateTime @updatedAt
+  id                          String   @id @default("default")
+  businessName                String   @default("Cafe 147")
+  businessAddress             String?
+  businessPhone               String?
+  receiptFooter               String?
+  upiId                       String?
+  defaultOpeningCash          Decimal  @default(0) @db.Decimal(12, 2)
+  qrOrderingEnabled           Boolean  @default(true)
+  overtimeRoundingMinutes     Int      @default(15)
+  peakHoursEnabled            Boolean  @default(false)
+  peakWeekendDays             String   @default("SAT,SUN")
+  peakStartTime               String?
+  peakEndTime                 String?
+  rdExtraChargeOn30Min        Boolean  @default(true)
+  allowOvernightTabs          Boolean  @default(true)
+  allowMultipleGroupsPerTable Boolean  @default(false)
+  staffCanRecordExpenses      Boolean  @default(true)
+  updatedAt                   DateTime @updatedAt
 
   @@map("business_settings")
 }
 
 model DayClosingCorrection {
-  id                 String     @id @default(cuid())
-  dayClosingId       String
-  previousCashCount  Decimal    @db.Decimal(12, 2)
-  actualCashCounted  Decimal    @db.Decimal(12, 2)
-  reason             String
-  correctedById      String
-  createdAt          DateTime   @default(now())
-  dayClosing         DayClosing @relation(fields: [dayClosingId], references: [id], onDelete: Restrict)
+  id                String     @id @default(cuid())
+  dayClosingId      String
+  previousCashCount Decimal    @db.Decimal(12, 2)
+  actualCashCounted Decimal    @db.Decimal(12, 2)
+  reason            String
+  correctedById     String
+  createdAt         DateTime   @default(now())
+  dayClosing        DayClosing @relation(fields: [dayClosingId], references: [id], onDelete: Restrict)
 
   @@index([dayClosingId, createdAt])
   @@map("day_closing_corrections")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String?
+  details    Json?
+  createdAt  DateTime @default(now())
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, createdAt])
+  @@index([actorId, createdAt])
+  @@map("audit_logs")
 }

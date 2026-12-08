@@ -1,13 +1,14 @@
+import { Download, Search } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { Download } from 'lucide-react'
 import { api, getErrorMessage } from '../auth/api'
-import { formatCurrency, formatDateTime } from '../../lib/format'
+import { formatCurrency, formatDateTime, methodBadgeClass, statusBadgeClass } from '../../lib/format'
 
 const CATEGORY_FILTERS = [
   ['ALL', 'All'],
-  ['GAMING', 'Games'],
+  ['GAMING', 'Gaming'],
   ['FOOD', 'Food'],
   ['BEVERAGE', 'Beverages'],
+  ['SNACK', 'Snacks'],
   ['CIGARETTE', 'Cigarettes'],
   ['OTHER', 'Other'],
 ]
@@ -17,6 +18,7 @@ const PERIODS = [
   ['yesterday', 'Yesterday'],
   ['week', 'Week'],
   ['month', 'Month'],
+  ['six-months', '6 Months'],
   ['year', 'Year'],
   ['custom', 'Custom'],
 ]
@@ -25,17 +27,9 @@ const REPORT_CATEGORY = {
   GAMING: 'gaming',
   FOOD: 'food',
   BEVERAGE: 'beverage',
+  SNACK: 'snack',
   CIGARETTE: 'cigarette',
   OTHER: 'other',
-}
-
-function filterParams(period, from, to) {
-  const params = new URLSearchParams({ period })
-  if (period === 'custom') {
-    params.set('from', from)
-    params.set('to', to)
-  }
-  return params
 }
 
 export default function LedgerPage() {
@@ -43,16 +37,34 @@ export default function LedgerPage() {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [category, setCategory] = useState('ALL')
+  const [methodFilter, setMethodFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [tableFilter, setTableFilter] = useState('')
+  const [search, setSearch] = useState('')
+  const [tables, setTables] = useState([])
   const [ledger, setLedger] = useState(null)
-  const [loadedQuery, setLoadedQuery] = useState('')
+  const [loading, setLoading] = useState(true)
   const [downloading, setDownloading] = useState('')
   const [error, setError] = useState('')
-  const query = filterParams(period, from, to).toString()
+
+  useEffect(() => {
+    api.get('/tables').then(({ data }) => setTables(data.tables)).catch(() => {})
+  }, [])
 
   useEffect(() => {
     if (period === 'custom' && (!from || !to)) return
     let active = true
-    api.get(`/reports/ledger?${query}`)
+    const params = new URLSearchParams({ period })
+    if (period === 'custom') {
+      params.set('from', from)
+      params.set('to', to)
+    }
+    if (methodFilter) params.set('method', methodFilter)
+    if (statusFilter) params.set('status', statusFilter)
+    if (tableFilter) params.set('tableId', tableFilter)
+    if (search.trim()) params.set('search', search.trim())
+
+    api.get(`/reports/ledger?${params}`)
       .then(({ data }) => {
         if (active) {
           setLedger(data.ledger)
@@ -63,33 +75,32 @@ export default function LedgerPage() {
         if (active) setError(getErrorMessage(requestError))
       })
       .finally(() => {
-        if (active) setLoadedQuery(query)
+        if (active) setLoading(false)
       })
     return () => {
       active = false
     }
-  }, [period, from, to, query])
+  }, [period, from, to, methodFilter, statusFilter, tableFilter, search])
 
   const rows = useMemo(() => (ledger?.rows || []).filter(
     (row) => category === 'ALL' || row.categoryType === category,
   ), [category, ledger])
-  const waitingForRange = period === 'custom' && (!from || !to)
-  const loading = !waitingForRange && loadedQuery !== query
 
   async function download(format) {
     setError('')
     setDownloading(format)
     try {
       const reportCategory = REPORT_CATEGORY[category] || 'overall'
-      const params = filterParams(period, from, to)
-      params.set('format', format)
+      const params = new URLSearchParams({ period, format })
+      if (period === 'custom') {
+        params.set('from', from)
+        params.set('to', to)
+      }
       const response = await api.get(`/reports/${reportCategory}/export?${params}`, { responseType: 'blob' })
-      const filename = response.headers['content-disposition']?.match(/filename="([^"]+)"/)?.[1]
-        || `cafe147-${reportCategory}.${format}`
       const url = window.URL.createObjectURL(response.data)
       const link = document.createElement('a')
       link.href = url
-      link.download = filename
+      link.download = `cafe147-ledger-${reportCategory}.${format}`
       document.body.appendChild(link)
       link.click()
       link.remove()
@@ -104,23 +115,25 @@ export default function LedgerPage() {
   const totals = ledger?.paymentTotals || {}
 
   return (
-    <div className="space-y-3">
-      <header className="flex flex-wrap items-start justify-between gap-3">
+    <div className="space-y-6">
+      <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-lg font-semibold text-slate-950">Ledger</h1>
-          <p className="text-[10px] text-slate-500">Excel-style sheet logs across Games, Food, Beverages, and Cigarettes</p>
+          <h1 className="text-2xl font-bold tracking-tight text-white">Transaction Ledger</h1>
+          <p className="mt-1 text-sm text-slate-400">
+            Searchable transaction history across Gaming, Food, Beverages, Snacks, and Cigarettes
+          </p>
         </div>
-        <div className="flex gap-1.5">
+        <div className="flex gap-2">
           <button
-            className="inline-flex items-center gap-1 rounded bg-emerald-700 px-2.5 py-1.5 text-[9px] font-semibold text-white disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
             disabled={Boolean(downloading)}
             onClick={() => download('xlsx')}
             type="button"
           >
-            <Download size={11} /> {downloading === 'xlsx' ? 'Preparing…' : 'Download Excel'}
+            <Download size={16} /> {downloading === 'xlsx' ? 'Preparing…' : 'Excel'}
           </button>
           <button
-            className="rounded border border-slate-200 bg-slate-100 px-2 py-1.5 text-[9px] font-semibold text-slate-700 disabled:opacity-50"
+            className="rounded-xl border border-slate-700 bg-[#131820] px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
             disabled={Boolean(downloading)}
             onClick={() => download('csv')}
             type="button"
@@ -130,108 +143,142 @@ export default function LedgerPage() {
         </div>
       </header>
 
-      {error && <p role="alert" className="rounded-md border border-rose-700 bg-rose-950/40 px-3 py-2 text-[10px] text-rose-300">{error}</p>}
+      {error && <p role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{error}</p>}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <nav aria-label="Ledger categories" className="flex gap-1">
-          {CATEGORY_FILTERS.map(([key, label]) => (
-            <button
-              aria-pressed={category === key}
-              className={`rounded-md border px-2.5 py-1 text-[9px] font-semibold ${
-                category === key ? 'border-emerald-600 bg-emerald-950 text-emerald-400' : 'border-slate-200 bg-slate-100 text-slate-500'
-              }`}
-              key={key}
-              onClick={() => setCategory(key)}
-              type="button"
-            >
-              {label}
-            </button>
-          ))}
-        </nav>
-        <div className="flex flex-wrap items-center gap-1">
-          {PERIODS.map(([key, label]) => (
-            <button
-              aria-pressed={period === key}
-              className={`rounded-full border px-2 py-1 text-[9px] font-semibold ${
-                period === key ? 'border-emerald-600 bg-emerald-950 text-emerald-400' : 'border-slate-200 bg-slate-100 text-slate-500'
-              }`}
-              key={key}
-              onClick={() => setPeriod(key)}
-              type="button"
-            >
-              {label}
-            </button>
-          ))}
-          {period === 'custom' && (
-            <>
-              <input aria-label="From date" className="rounded border border-slate-200 bg-slate-950 px-1.5 py-1 text-[9px]" onChange={(event) => setFrom(event.target.value)} type="date" value={from} />
-              <input aria-label="To date" className="rounded border border-slate-200 bg-slate-950 px-1.5 py-1 text-[9px]" onChange={(event) => setTo(event.target.value)} type="date" value={to} />
-            </>
-          )}
+      <section className="space-y-4 rounded-2xl border border-slate-800 bg-[#131820] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-1.5">
+            {CATEGORY_FILTERS.map(([key, label]) => (
+              <button
+                key={key}
+                className={`rounded-xl px-3.5 py-2 text-xs font-semibold ${
+                  category === key ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 text-slate-300'
+                }`}
+                onClick={() => setCategory(key)}
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {PERIODS.map(([key, label]) => (
+              <button
+                key={key}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
+                  period === key ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 text-slate-300'
+                }`}
+                onClick={() => setPeriod(key)}
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
 
-      <section aria-label="Ledger totals" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="relative lg:col-span-2">
+            <Search className="pointer-events-none absolute top-3 left-3.5 text-slate-400" size={16} />
+            <input
+              className="w-full rounded-xl border border-slate-700 bg-[#0b0f15] py-2.5 pr-3.5 pl-10 text-sm text-white"
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search bill no, tab, item, or payer…"
+              value={search}
+            />
+          </div>
+          <select
+            className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+            onChange={(e) => setMethodFilter(e.target.value)}
+            value={methodFilter}
+          >
+            <option value="">All Payment Methods</option>
+            <option value="CASH">Cash</option>
+            <option value="UPI">UPI</option>
+            <option value="CREDIT_CARD">Credit Card</option>
+            <option value="UNPAID">Unpaid</option>
+          </select>
+          <select
+            className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+            onChange={(e) => setStatusFilter(e.target.value)}
+            value={statusFilter}
+          >
+            <option value="">All Paid/Unpaid</option>
+            <option value="PAID">Paid</option>
+            <option value="PARTIALLY_PAID">Partially Paid</option>
+            <option value="UNPAID">Unpaid</option>
+          </select>
+          <select
+            className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+            onChange={(e) => setTableFilter(e.target.value)}
+            value={tableFilter}
+          >
+            <option value="">All Tables</option>
+            {tables.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </div>
+
+        {period === 'custom' && (
+          <div className="flex flex-wrap gap-3">
+            <input className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2 text-sm text-white" onChange={(e) => setFrom(e.target.value)} type="date" value={from} />
+            <input className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2 text-sm text-white" onChange={(e) => setTo(e.target.value)} type="date" value={to} />
+          </div>
+        )}
+      </section>
+
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         {[
-          ['Total', ledger?.totalSales, 'text-slate-100'],
+          ['Total Sales', ledger?.totalSales, 'text-white'],
           ['Cash', totals.CASH, 'text-emerald-400'],
           ['UPI', totals.UPI, 'text-blue-400'],
+          ['Credit Card', totals.CREDIT_CARD, 'text-violet-400'],
           ['Outstanding', ledger?.outstanding, 'text-rose-400'],
-        ].map(([label, amount, color]) => (
-          <article className="rounded-lg border border-slate-200 bg-white p-2.5" key={label}>
-            <p className="text-[8px] text-slate-500">{label}</p>
-            <p className={`mt-0.5 text-sm font-bold ${color}`}>{waitingForRange ? '—' : formatCurrency(amount || 0)}</p>
-          </article>
+        ].map(([label, val, color]) => (
+          <div key={label} className="rounded-2xl border border-slate-800 bg-[#131820] p-4">
+            <p className="text-xs text-slate-400">{label}</p>
+            <p className={`mt-1 text-lg font-bold ${color}`}>{formatCurrency(val || 0)}</p>
+          </div>
         ))}
       </section>
 
-      {ledger?.exceptions && (ledger.exceptions.voidBills > 0 || ledger.exceptions.reversedPayments > 0) && (
-        <p className="rounded-md border border-amber-700 bg-amber-950/30 px-2.5 py-1.5 text-[9px] text-amber-300">
-          Excluded from totals: {ledger.exceptions.voidBills} void bill(s), {ledger.exceptions.reversedPayments} reversed payment(s).
-        </p>
-      )}
-
-      <section className="overflow-hidden rounded-lg border border-slate-200 bg-white">
-        <div className="max-h-[calc(100vh-260px)] overflow-auto">
-          <table className="w-full min-w-[720px] text-left text-[9px]">
-            <thead className="sticky top-0 z-10 bg-slate-100 text-[8px] uppercase tracking-wide text-slate-500">
+      <section className="overflow-hidden rounded-2xl border border-slate-800 bg-[#131820]">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[820px] text-left text-sm">
+            <thead className="border-b border-slate-800 bg-[#0b0f15] text-xs uppercase text-slate-400">
               <tr>
-                <th className="px-2 py-2">Date</th>
-                <th className="px-2 py-2">Time</th>
-                <th className="px-2 py-2">Bill No</th>
-                <th className="px-2 py-2">Item / Table</th>
-                <th className="px-2 py-2">Qty</th>
-                <th className="px-2 py-2 text-right">Amount</th>
-                <th className="px-2 py-2">Paid by</th>
-                <th className="px-2 py-2">Method</th>
-                <th className="px-2 py-2">Status</th>
+                <th className="px-4 py-3">Date &amp; Time</th>
+                <th className="px-4 py-3">Bill No</th>
+                <th className="px-4 py-3">Item</th>
+                <th className="px-4 py-3 text-right">Qty</th>
+                <th className="px-4 py-3 text-right">Amount</th>
+                <th className="px-4 py-3">Payer</th>
+                <th className="px-4 py-3">Method</th>
+                <th className="px-4 py-3">Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-200">
-              {waitingForRange ? (
-                <tr><td className="px-3 py-8 text-center text-slate-500" colSpan="9">Choose both dates for a custom range.</td></tr>
-              ) : loading ? (
-                <tr><td className="px-3 py-8 text-center text-slate-500" colSpan="9">Loading ledger…</td></tr>
+            <tbody className="divide-y divide-slate-800">
+              {loading ? (
+                <tr><td className="px-4 py-8 text-center text-slate-400" colSpan="8">Loading ledger…</td></tr>
               ) : rows.length === 0 ? (
-                <tr><td className="px-3 py-8 text-center text-slate-500" colSpan="9">No sales recorded in this period.</td></tr>
-              ) : rows.map((row, index) => (
-                <tr className="hover:bg-slate-100" key={`${row.billNumber}-${row.date}-${index}`}>
-                  <td className="whitespace-nowrap px-2 py-2 text-slate-500">{formatDateTime(row.date).split(',')[0]}</td>
-                  <td className="whitespace-nowrap px-2 py-2 text-slate-500">{formatDateTime(row.date).split(',').slice(1).join(',').trim()}</td>
-                  <td className="whitespace-nowrap px-2 py-2 font-semibold text-slate-400">{row.billNumber}</td>
-                  <td className="px-2 py-2 font-semibold text-slate-100">{row.description}</td>
-                  <td className="px-2 py-2">{row.quantity}</td>
-                  <td className="whitespace-nowrap px-2 py-2 text-right font-semibold text-slate-100">{formatCurrency(row.amount)}</td>
-                  <td className="px-2 py-2 text-slate-400">{row.payer || 'Unassigned'}</td>
-                  <td className="px-2 py-2">
-                    <span className={`rounded-full px-1.5 py-0.5 text-[8px] font-semibold ${
-                      row.method === 'UPI' ? 'bg-blue-950 text-blue-300' : row.method.includes('CASH') ? 'bg-emerald-950 text-emerald-300' : 'bg-amber-950 text-amber-300'
-                    }`}>{row.method}</span>
+                <tr><td className="px-4 py-8 text-center text-slate-400" colSpan="8">No transactions match these filters.</td></tr>
+              ) : rows.map((row, idx) => (
+                <tr key={`${row.billNumber}-${idx}`}>
+                  <td className="whitespace-nowrap px-4 py-3 text-slate-400">{formatDateTime(row.date)}</td>
+                  <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold text-slate-300">{row.billNumber}</td>
+                  <td className="px-4 py-3 font-medium text-white">{row.description}</td>
+                  <td className="px-4 py-3 text-right text-slate-300">{row.quantity}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-right font-semibold text-white">{formatCurrency(row.amount)}</td>
+                  <td className="px-4 py-3 text-slate-300">{row.payer || 'Unassigned'}</td>
+                  <td className="px-4 py-3">
+                    <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${methodBadgeClass(row.method)}`}>
+                      {row.method}
+                    </span>
                   </td>
-                  <td className="px-2 py-2">
-                    <span className={`rounded-full px-1.5 py-0.5 text-[8px] font-semibold ${
-                      row.status === 'PAID' ? 'bg-emerald-950 text-emerald-300' : 'bg-rose-950 text-rose-300'
-                    }`}>{row.status}</span>
+                  <td className="px-4 py-3">
+                    <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass(row.status)}`}>
+                      {row.status}
+                    </span>
                   </td>
                 </tr>
               ))}

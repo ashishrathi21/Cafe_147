@@ -4,14 +4,36 @@ import { HttpError } from '../utils/http-error.js'
 import { roundMoney, toNumber } from '../utils/money.js'
 import { getItemCategoryType } from '../utils/category-type.js'
 import { getBusinessDayBounds, getBusinessPeriodBounds } from '../utils/time.js'
+import { recordAuditLog } from './audit.service.js'
 import { validateClosingOverride } from './day-closing-rules.js'
+import { getBusinessSettings } from './settings.service.js'
 
 export async function listExpenseCategories() {
   return prisma.expenseCategory.findMany({ orderBy: { name: 'asc' } })
 }
 
-export async function createExpenseCategory(name) {
-  return prisma.expenseCategory.create({ data: { name } })
+export async function createExpenseCategory(name, actorId) {
+  const category = await prisma.expenseCategory.create({ data: { name } })
+  await recordAuditLog({
+    actorId,
+    action: 'EXPENSE_CATEGORY_CREATED',
+    entityType: 'ExpenseCategory',
+    entityId: category.id,
+    details: { name },
+  })
+  return category
+}
+
+export async function updateExpenseCategory(id, data, actorId) {
+  const category = await prisma.expenseCategory.update({ where: { id }, data })
+  await recordAuditLog({
+    actorId,
+    action: 'EXPENSE_CATEGORY_UPDATED',
+    entityType: 'ExpenseCategory',
+    entityId: id,
+    details: data,
+  })
+  return category
 }
 
 export async function listExpenses({ date, period } = {}) {
@@ -37,25 +59,40 @@ export async function listExpenses({ date, period } = {}) {
   })
 }
 
-export async function createExpense(data, userId) {
-  return prisma.expense.create({
+export async function createExpense(data, user) {
+  const settings = await getBusinessSettings()
+  if (user.role !== 'ADMIN' && !settings.staffCanRecordExpenses) {
+    throw new HttpError(403, 'Staff expense entry is currently disabled by administrator settings')
+  }
+
+  const expense = await prisma.expense.create({
     data: {
       categoryId: data.categoryId,
       amount: roundMoney(data.amount),
       description: data.description,
       method: data.method,
       spentAt: data.spentAt ? new Date(data.spentAt) : new Date(),
-      createdById: userId,
+      createdById: user.id,
     },
     include: {
       category: { select: { id: true, name: true } },
       createdBy: { select: { id: true, name: true } },
     },
   })
+
+  await recordAuditLog({
+    actorId: user.id,
+    action: 'EXPENSE_CREATED',
+    entityType: 'Expense',
+    entityId: expense.id,
+    details: { amount: expense.amount, method: expense.method, description: expense.description },
+  })
+
+  return expense
 }
 
 export async function updateExpense(id, data, userId) {
-  return prisma.expense.update({
+  const updated = await prisma.expense.update({
     where: { id },
     data: {
       ...data,
@@ -68,12 +105,31 @@ export async function updateExpense(id, data, userId) {
       createdBy: { select: { id: true, name: true } },
     },
   })
+  await recordAuditLog({
+    actorId: userId,
+    action: 'EXPENSE_UPDATED',
+    entityType: 'Expense',
+    entityId: id,
+    details: data,
+  })
+  return updated
 }
 
 export async function computeDaySummary(dateString) {
   const { start, end, businessDate } = getBusinessDayBounds(dateString, env.BUSINESS_DAY_CUTOFF_HOUR)
 
-  const [salesBills, outstandingBills, payments, reversedPayments, expenses, endedUnpaidGamingSessions, existingClosing] = await Promise.all([
+  const [
+    salesBills,
+    outstandingBills,
+    payments,
+    reversedPayments,
+    expenses,
+    endedUnpaidGamingSessions,
+    activeGamingSessionsCount,
+    existingClosing,
+    previousClosing,
+    settings,
+  ] = await Promise.all([
     prisma.bill.findMany({
       where: {
         status: { not: 'VOID' },
@@ -126,7 +182,10 @@ export async function computeDaySummary(dateString) {
       where: {
         status: 'COMPLETED',
         endedAt: { gte: start, lte: end },
-        bill: { is: { status: { in: ['UNPAID', 'PARTIALLY_PAID'] } } },
+        OR: [
+          { bill: { is: { status: { in: ['UNPAID', 'PARTIALLY_PAID'] } } } },
+          { tab: { is: { status: { in: ['UNPAID', 'PARTIALLY_PAID'] } } } },
+        ],
       },
       include: {
         players: {
@@ -142,18 +201,35 @@ export async function computeDaySummary(dateString) {
             payers: { select: { name: true } },
           },
         },
+        tab: {
+          select: {
+            billNumber: true,
+            status: true,
+            total: true,
+            amountPaid: true,
+            payers: { select: { name: true } },
+          },
+        },
       },
       orderBy: { endedAt: 'asc' },
     }),
+    prisma.gamingSession.count({ where: { status: 'ACTIVE' } }),
     prisma.dayClosing.findUnique({
       where: { businessDate },
       include: { closedBy: { select: { id: true, name: true } } },
     }),
+    prisma.dayClosing.findFirst({
+      where: { businessDate: { lt: businessDate }, status: 'CLOSED' },
+      orderBy: { businessDate: 'desc' },
+      select: { businessDate: true, actualCashCounted: true },
+    }),
+    getBusinessSettings(),
   ])
 
   let gamingSales = 0
   let foodSales = 0
   let beverageSales = 0
+  let snackSales = 0
   let cigaretteSales = 0
   let otherSales = 0
   let totalSales = 0
@@ -164,17 +240,12 @@ export async function computeDaySummary(dateString) {
       const amount = toNumber(item.lineTotal)
       totalSales = roundMoney(totalSales + amount)
       const categoryType = getItemCategoryType(item)
-      if (categoryType === 'GAMING') {
-        gamingSales = roundMoney(gamingSales + amount)
-      } else if (categoryType === 'FOOD') {
-        foodSales = roundMoney(foodSales + amount)
-      } else if (categoryType === 'BEVERAGE') {
-        beverageSales = roundMoney(beverageSales + amount)
-      } else if (categoryType === 'CIGARETTE') {
-        cigaretteSales = roundMoney(cigaretteSales + amount)
-      } else {
-        otherSales = roundMoney(otherSales + amount)
-      }
+      if (categoryType === 'GAMING') gamingSales = roundMoney(gamingSales + amount)
+      else if (categoryType === 'FOOD') foodSales = roundMoney(foodSales + amount)
+      else if (categoryType === 'BEVERAGE') beverageSales = roundMoney(beverageSales + amount)
+      else if (categoryType === 'SNACK') snackSales = roundMoney(snackSales + amount)
+      else if (categoryType === 'CIGARETTE') cigaretteSales = roundMoney(cigaretteSales + amount)
+      else otherSales = roundMoney(otherSales + amount)
     }
   }
 
@@ -184,6 +255,7 @@ export async function computeDaySummary(dateString) {
     return {
       id: bill.id,
       billNumber: bill.billNumber,
+      tabName: bill.tabName,
       source: bill.source,
       status: bill.status,
       total: toNumber(bill.total),
@@ -222,7 +294,10 @@ export async function computeDaySummary(dateString) {
   const cashRefunds = roundMoney(reversedPayments
     .filter((payment) => payment.method === 'CASH')
     .reduce((sum, payment) => sum + toNumber(payment.amount), 0))
-  const openingCash = toNumber(existingClosing?.openingCash)
+
+  const openingCash = existingClosing
+    ? toNumber(existingClosing.openingCash)
+    : (previousClosing ? toNumber(previousClosing.actualCashCounted) : toNumber(settings.defaultOpeningCash))
   const cashExpected = roundMoney(openingCash + cashCollected - cashExpenses - cashRefunds)
 
   return {
@@ -231,23 +306,28 @@ export async function computeDaySummary(dateString) {
     gamingSales,
     foodSales,
     beverageSales,
+    snackSales,
     cigaretteSales,
     otherSales,
     totalSales,
+    activeGamingSessionsCount,
     outstandingBills: visibleOutstandingBills,
-    endedUnpaidGamingSessions: endedUnpaidGamingSessions.map((session) => ({
-      id: session.id,
-      gameType: session.gameType,
-      resourceLabel: session.resourceLabel,
-      endedAt: session.endedAt,
-      billNumber: session.bill.billNumber,
-      billStatus: session.bill.status,
-      total: toNumber(session.bill.total),
-      amountPaid: toNumber(session.bill.amountPaid),
-      remaining: roundMoney(Math.max(0, toNumber(session.bill.total) - toNumber(session.bill.amountPaid))),
-      responsiblePayerNames: session.players.map((player) => player.displayName),
-      payerNames: session.bill.payers.map((payer) => payer.name),
-    })),
+    endedUnpaidGamingSessions: endedUnpaidGamingSessions.map((session) => {
+      const linkedBill = session.tab || session.bill
+      return {
+        id: session.id,
+        gameType: session.gameType,
+        resourceLabel: session.resourceLabel,
+        endedAt: session.endedAt,
+        billNumber: linkedBill.billNumber,
+        billStatus: linkedBill.status,
+        total: toNumber(linkedBill.total),
+        amountPaid: toNumber(linkedBill.amountPaid),
+        remaining: roundMoney(Math.max(0, toNumber(linkedBill.total) - toNumber(linkedBill.amountPaid))),
+        responsiblePayerNames: session.players.map((player) => player.displayName),
+        payerNames: linkedBill.payers.map((payer) => payer.name),
+      }
+    }),
     cashCollected,
     upiCollected,
     cardCollected,
@@ -272,43 +352,110 @@ export async function listDayClosings() {
   })
 }
 
-export async function createDayClosing({ businessDate, actualCashCounted, openingCash = 0, overrideReason }, userId) {
+export async function createDayClosing(
+  { businessDate, actualCashCounted, openingCash, discrepancyReason, overrideReason },
+  userId,
+) {
   const summary = await computeDaySummary(businessDate)
-  if (summary.existingClosing) {
+  if (summary.existingClosing && summary.existingClosing.status !== 'REOPENED') {
     throw new HttpError(409, `Day closing for ${businessDate} has already been recorded`)
   }
   validateClosingOverride(summary.endedUnpaidGamingSessions, overrideReason)
 
   const { businessDate: dateRecord } = getBusinessDayBounds(businessDate, env.BUSINESS_DAY_CUTOFF_HOUR)
-  const normalizedOpeningCash = roundMoney(openingCash)
+  const normalizedOpeningCash = roundMoney(openingCash !== undefined ? openingCash : summary.openingCash)
   const normalizedCashExpected = roundMoney(normalizedOpeningCash + summary.cashCollected - summary.cashExpenses - summary.cashRefunds)
   const cashDifference = roundMoney(actualCashCounted - normalizedCashExpected)
 
-  return prisma.dayClosing.create({
+  if (Math.abs(cashDifference) > 0.01 && (!discrepancyReason || discrepancyReason.trim().length < 3)) {
+    throw new HttpError(400, 'Provide a reason for the cash drawer discrepancy')
+  }
+
+  const payload = {
+    status: 'CLOSED',
+    gamingSales: summary.gamingSales,
+    foodSales: summary.foodSales,
+    beverageSales: summary.beverageSales,
+    snackSales: summary.snackSales,
+    cigaretteSales: summary.cigaretteSales,
+    otherSales: summary.otherSales,
+    totalSales: summary.totalSales,
+    openingCash: normalizedOpeningCash,
+    cashCollected: summary.cashCollected,
+    upiCollected: summary.upiCollected,
+    cardCollected: summary.cardCollected,
+    outstanding: summary.outstanding,
+    totalExpenses: summary.totalExpenses,
+    cashExpenses: summary.cashExpenses,
+    upiExpenses: summary.upiExpenses,
+    cardExpenses: summary.cardExpenses,
+    cashRefunds: summary.cashRefunds,
+    cashExpected: normalizedCashExpected,
+    actualCashCounted: roundMoney(actualCashCounted),
+    cashDifference,
+    discrepancyReason: discrepancyReason?.trim() || null,
+    overrideReason: overrideReason?.trim() || null,
+    closedById: userId,
+  }
+
+  const closing = summary.existingClosing
+    ? await prisma.$transaction(async (tx) => {
+        await tx.dayClosingCorrection.create({
+          data: {
+            dayClosingId: summary.existingClosing.id,
+            previousCashCount: summary.existingClosing.actualCashCounted,
+            actualCashCounted: roundMoney(actualCashCounted),
+            reason: discrepancyReason?.trim() || overrideReason?.trim() || 'Re-closed after reopening',
+            correctedById: userId,
+          },
+        })
+        return tx.dayClosing.update({
+          where: { id: summary.existingClosing.id },
+          data: payload,
+          include: { closedBy: { select: { id: true, name: true } } },
+        })
+      })
+    : await prisma.dayClosing.create({
+        data: { businessDate: dateRecord, ...payload },
+        include: { closedBy: { select: { id: true, name: true } } },
+      })
+
+  await recordAuditLog({
+    actorId: userId,
+    action: 'DAY_CLOSED',
+    entityType: 'DayClosing',
+    entityId: closing.id,
+    details: { businessDate, actualCashCounted, cashExpected: normalizedCashExpected, cashDifference },
+  })
+
+  return closing
+}
+
+export async function reopenDayClosing(id, { reopenReason }, userId) {
+  const existing = await prisma.dayClosing.findUnique({ where: { id } })
+  if (!existing) throw new HttpError(404, 'Day closing record not found')
+  if (existing.status === 'REOPENED') {
+    throw new HttpError(400, 'This business date is already reopened')
+  }
+
+  const updated = await prisma.dayClosing.update({
+    where: { id },
     data: {
-      businessDate: dateRecord,
-      gamingSales: summary.gamingSales,
-      foodSales: summary.foodSales,
-      beverageSales: summary.beverageSales,
-      cigaretteSales: summary.cigaretteSales,
-      otherSales: summary.otherSales,
-      totalSales: summary.totalSales,
-      openingCash: normalizedOpeningCash,
-      cashCollected: summary.cashCollected,
-      upiCollected: summary.upiCollected,
-      cardCollected: summary.cardCollected,
-      outstanding: summary.outstanding,
-      totalExpenses: summary.totalExpenses,
-      cashExpenses: summary.cashExpenses,
-      upiExpenses: summary.upiExpenses,
-      cardExpenses: summary.cardExpenses,
-      cashRefunds: summary.cashRefunds,
-      cashExpected: normalizedCashExpected,
-      actualCashCounted: roundMoney(actualCashCounted),
-      cashDifference,
-      overrideReason: overrideReason?.trim() || null,
-      closedById: userId,
+      status: 'REOPENED',
+      reopenedAt: new Date(),
+      reopenedById: userId,
+      reopenReason,
     },
     include: { closedBy: { select: { id: true, name: true } } },
   })
+
+  await recordAuditLog({
+    actorId: userId,
+    action: 'DAY_CLOSING_REOPENED',
+    entityType: 'DayClosing',
+    entityId: id,
+    details: { businessDate: existing.businessDate.toISOString().slice(0, 10), reopenReason },
+  })
+
+  return updated
 }

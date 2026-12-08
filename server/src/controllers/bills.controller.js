@@ -1,4 +1,17 @@
-import { addBillItem, addBillItems, assignBillItemPayers, getBillById, listBills, recordPayment, reversePayment, setBillPayers, voidBill } from '../services/bills.service.js'
+import {
+  addBillItem,
+  addBillItems,
+  assignBillItemPayers,
+  closeTab,
+  createGroupTab,
+  getBillById,
+  listBills,
+  recordPayment,
+  reversePayment,
+  setBillPayers,
+  updateGroupTab,
+  voidBill,
+} from '../services/bills.service.js'
 import { asyncHandler } from '../utils/money.js'
 
 export const getBills = asyncHandler(async (req, res) => {
@@ -11,13 +24,23 @@ export const getBill = asyncHandler(async (req, res) => {
   res.json({ bill })
 })
 
+export const postGroupTab = asyncHandler(async (req, res) => {
+  const bill = await createGroupTab(req.validatedBody, req.user.id)
+  res.status(201).json({ bill })
+})
+
+export const patchGroupTab = asyncHandler(async (req, res) => {
+  const bill = await updateGroupTab(req.params.id, req.validatedBody, req.user.id)
+  res.json({ bill })
+})
+
 export const postBillItem = asyncHandler(async (req, res) => {
-  const bill = await addBillItem(req.params.id, req.validatedBody)
+  const bill = await addBillItem(req.params.id, req.validatedBody, req.user.id)
   res.status(201).json({ bill })
 })
 
 export const postBillItems = asyncHandler(async (req, res) => {
-  const bill = await addBillItems(req.params.id, req.validatedBody.items)
+  const bill = await addBillItems(req.params.id, req.validatedBody.items, req.validatedBody.billPayerId, req.user.id)
   res.status(201).json({ bill })
 })
 
@@ -36,12 +59,17 @@ export const postPayment = asyncHandler(async (req, res) => {
   res.status(201).json({ bill })
 })
 
+export const postCloseTab = asyncHandler(async (req, res) => {
+  const bill = await closeTab(req.params.id, req.validatedBody, req.user)
+  res.json({ bill })
+})
+
 export const postReversePayment = asyncHandler(async (req, res) => {
   const bill = await reversePayment(req.params.paymentId, req.validatedBody.reversalReason, req.user.id)
   res.json({ bill })
 })
 
 export const postVoidBill = asyncHandler(async (req, res) => {
-  const bill = await voidBill(req.params.id)
+  const bill = await voidBill(req.params.id, req.user.id)
   res.json({ bill })
 })

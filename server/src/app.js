@@ -10,10 +10,12 @@ import catalogRoutes from './routes/catalog.routes.js'
 import dashboardRoutes from './routes/dashboard.routes.js'
 import financeRoutes from './routes/finance.routes.js'
 import gamingRoutes from './routes/gaming.routes.js'
+import inventoryRoutes from './routes/inventory.routes.js'
 import ordersRoutes from './routes/orders.routes.js'
 import publicRoutes from './routes/public.routes.js'
 import reportsRoutes from './routes/reports.routes.js'
 import settingsRoutes from './routes/settings.routes.js'
+import tablesRoutes from './routes/tables.routes.js'
 import usersRoutes from './routes/users.routes.js'
 
 export const app = express()
@@ -34,6 +36,8 @@ app.use('/api/auth', authRoutes)
 app.use('/api/dashboard', dashboardRoutes)
 app.use('/api/users', usersRoutes)
 app.use('/api/catalog', catalogRoutes)
+app.use('/api/inventory', inventoryRoutes)
+app.use('/api/tables', tablesRoutes)
 app.use('/api/gaming', gamingRoutes)
 app.use('/api/orders', ordersRoutes)
 app.use('/api/bills', billsRoutes)

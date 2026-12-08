@@ -53,7 +53,7 @@ test('report summary cash and UPI totals reconcile to successful non-void paymen
 
   assert.equal(cashAndUpi, succeededNonVoidPayments)
   assert.equal(cashAndUpi, 500)
-  assert.equal(rows.find((row) => row.Metric === 'Net sales less expenses').Amount, 550)
+  assert.equal(rows.find((row) => row.Metric === 'Operating surplus (sales less expenses)').Amount, 550)
   assert.equal(rows.some((row) => row.Metric === 'Sales' && row['Category Type'] === 'GAMING' && row.Amount === 900), false)
 })
 

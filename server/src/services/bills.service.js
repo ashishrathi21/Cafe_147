@@ -1,6 +1,7 @@
 import { prisma } from '../config/database.js'
 import { HttpError } from '../utils/http-error.js'
-import { roundMoney, toNumber } from '../utils/money.js'
+import { generateReferenceCode, roundMoney, toNumber } from '../utils/money.js'
+import { recordAuditLog } from './audit.service.js'
 import {
   calculateEqualPayerShares,
   calculatePayerAllocations,
@@ -9,10 +10,12 @@ import {
 } from './bill-allocation.js'
 
 const billInclude = {
+  table: { select: { id: true, tableNumber: true, name: true, code: true } },
   items: {
     include: {
       payerShares: true,
-      product: { select: { id: true, name: true, categoryId: true } },
+      billPayer: { select: { id: true, name: true } },
+      product: { select: { id: true, name: true, categoryId: true, category: { select: { name: true, type: true } } } },
     },
     orderBy: { createdAt: 'asc' },
   },
@@ -25,8 +28,24 @@ const billInclude = {
     },
     orderBy: { createdAt: 'desc' },
   },
-  gamingSession: { select: { id: true, gameType: true, resourceLabel: true, startedAt: true, endedAt: true } },
+  gamingSession: {
+    select: { id: true, gameType: true, resourceLabel: true, status: true, startedAt: true, endedAt: true },
+  },
+  sessions: {
+    select: {
+      id: true,
+      gameType: true,
+      resourceLabel: true,
+      packageNameSnapshot: true,
+      status: true,
+      startedAt: true,
+      endedAt: true,
+      calculatedCharge: true,
+    },
+    orderBy: { startedAt: 'asc' },
+  },
   order: { select: { id: true, orderNumber: true, reference: true } },
+  orders: { select: { id: true, orderNumber: true, reference: true, status: true } },
   createdBy: { select: { id: true, name: true } },
 }
 
@@ -63,9 +82,9 @@ export async function recalculateBillFinancials(tx, billId) {
 
   let status = bill.status
   if (status !== 'VOID') {
-    if (amountPaid >= total && total > 0) status = 'PAID'
+    if (total === 0 && bill.items.length === 0) status = 'UNPAID'
+    else if (amountPaid >= total) status = 'PAID'
     else if (amountPaid > 0) status = 'PARTIALLY_PAID'
-    else if (total === 0 && amountPaid === 0) status = 'PAID'
     else status = 'UNPAID'
   }
 
@@ -74,6 +93,58 @@ export async function recalculateBillFinancials(tx, billId) {
     data: { subtotal, total, amountPaid, status },
     include: billInclude,
   })
+}
+
+export async function createGroupTab({ tabName, tableId, payers = [] }, userId) {
+  return prisma.$transaction(async (tx) => {
+    const uniqueNames = [...new Set(payers.map((n) => n.trim()).filter(Boolean))]
+    const bill = await tx.bill.create({
+      data: {
+        billNumber: generateReferenceCode('TAB'),
+        tabName,
+        tableId: tableId || null,
+        source: 'GROUP_TAB',
+        status: 'UNPAID',
+        subtotal: 0,
+        total: 0,
+        amountPaid: 0,
+        createdById: userId,
+        ...(uniqueNames.length
+          ? { payers: { create: uniqueNames.map((name) => ({ name, allocated: 0 })) } }
+          : {}),
+      },
+      include: billInclude,
+    })
+
+    await recordAuditLog({
+      actorId: userId,
+      action: 'GROUP_TAB_CREATED',
+      entityType: 'Bill',
+      entityId: bill.id,
+      details: { billNumber: bill.billNumber, tabName, tableId },
+    }, tx)
+
+    return bill
+  })
+}
+
+export async function updateGroupTab(billId, { tabName, tableId }, userId) {
+  const bill = await prisma.bill.update({
+    where: { id: billId },
+    data: {
+      ...(tabName !== undefined ? { tabName } : {}),
+      ...(tableId !== undefined ? { tableId: tableId || null } : {}),
+    },
+    include: billInclude,
+  })
+  await recordAuditLog({
+    actorId: userId,
+    action: 'GROUP_TAB_UPDATED',
+    entityType: 'Bill',
+    entityId: billId,
+    details: { tabName, tableId },
+  })
+  return bill
 }
 
 export async function listBills({ status, source } = {}) {
@@ -85,7 +156,7 @@ export async function listBills({ status, source } = {}) {
     where,
     include: billInclude,
     orderBy: { createdAt: 'desc' },
-    take: 60,
+    take: 80,
   })
 }
 
@@ -98,7 +169,7 @@ export async function getBillById(billId) {
   return bill
 }
 
-export async function addBillItem(billId, data) {
+export async function addBillItem(billId, data, userId = null) {
   return prisma.$transaction(async (tx) => {
     const bill = await tx.bill.findUnique({ where: { id: billId } })
     if (!bill) throw new HttpError(404, 'Bill not found')
@@ -112,29 +183,32 @@ export async function addBillItem(billId, data) {
       const product = await tx.product.findUnique({ where: { id: data.productId } })
       if (!product || !product.isActive) throw new HttpError(404, 'Product not available')
 
-      const updated = await tx.product.updateMany({
-        where: { id: product.id, stockQuantity: { gte: qty } },
-        data: { stockQuantity: { decrement: qty } },
-      })
-      if (updated.count === 0) {
-        throw new HttpError(400, `Insufficient stock for ${product.name}`)
+      if (product.stockTracked) {
+        const updated = await tx.product.updateMany({
+          where: { id: product.id, stockQuantity: { gte: qty } },
+          data: { stockQuantity: { decrement: qty } },
+        })
+        if (updated.count === 0) {
+          throw new HttpError(400, `Insufficient stock for ${product.name}`)
+        }
+        await tx.inventoryStockMovement.create({
+          data: {
+            productId: product.id,
+            type: 'SALE',
+            quantity: -qty,
+            balanceAfter: product.stockQuantity - qty,
+            reason: `Item added to tab ${bill.billNumber}`,
+            createdById: userId,
+          },
+        })
       }
-      await tx.inventoryStockMovement.create({
-        data: {
-          productId: product.id,
-          type: 'SALE',
-          quantity: -qty,
-          balanceAfter: product.stockQuantity - qty,
-          reason: `Item added to bill ${bill.billNumber}`,
-          createdById: null,
-        },
-      })
 
       const unitPrice = toNumber(product.price)
       const lineTotal = roundMoney(unitPrice * qty)
       await tx.billItem.create({
         data: {
           billId,
+          billPayerId: data.billPayerId || null,
           type: 'PRODUCT',
           productId: product.id,
           description: product.name,
@@ -151,6 +225,7 @@ export async function addBillItem(billId, data) {
       await tx.billItem.create({
         data: {
           billId,
+          billPayerId: data.billPayerId || null,
           type: 'ADJUSTMENT',
           description: data.description,
           quantity: data.quantity,
@@ -164,7 +239,7 @@ export async function addBillItem(billId, data) {
   })
 }
 
-export async function addBillItems(billId, items) {
+export async function addBillItems(billId, items, billPayerId = null, userId = null) {
   return prisma.$transaction(async (tx) => {
     const bill = await tx.bill.findUnique({ where: { id: billId } })
     if (!bill) throw new HttpError(404, 'Bill not found')
@@ -182,34 +257,37 @@ export async function addBillItems(billId, items) {
     for (const [productId, quantity] of quantities) {
       const product = productMap.get(productId)
       if (!product) throw new HttpError(404, 'One or more products are not available')
-      if (product.stockQuantity < quantity) {
+      if (product.stockTracked && product.stockQuantity < quantity) {
         throw new HttpError(400, `Insufficient stock for ${product.name} (${product.stockQuantity} left)`)
       }
     }
 
     for (const [productId, quantity] of quantities) {
       const product = productMap.get(productId)
-      const updated = await tx.product.updateMany({
-        where: { id: productId, isActive: true, stockQuantity: { gte: quantity } },
-        data: { stockQuantity: { decrement: quantity } },
-      })
-      if (updated.count !== 1) {
-        throw new HttpError(409, `Stock changed while adding ${product.name}; refresh and try again`)
+      if (product.stockTracked) {
+        const updated = await tx.product.updateMany({
+          where: { id: productId, isActive: true, stockQuantity: { gte: quantity } },
+          data: { stockQuantity: { decrement: quantity } },
+        })
+        if (updated.count !== 1) {
+          throw new HttpError(409, `Stock changed while adding ${product.name}; refresh and try again`)
+        }
+        await tx.inventoryStockMovement.create({
+          data: {
+            productId,
+            type: 'SALE',
+            quantity: -quantity,
+            balanceAfter: product.stockQuantity - quantity,
+            reason: `Counter items added to tab ${bill.billNumber}`,
+            createdById: userId,
+          },
+        })
       }
-      await tx.inventoryStockMovement.create({
-        data: {
-          productId,
-          type: 'SALE',
-          quantity: -quantity,
-          balanceAfter: product.stockQuantity - quantity,
-          reason: `Counter items added to bill ${bill.billNumber}`,
-          createdById: null,
-        },
-      })
       const unitPrice = toNumber(product.price)
       await tx.billItem.create({
         data: {
           billId,
+          billPayerId: billPayerId || null,
           type: 'PRODUCT',
           productId,
           description: product.name,
@@ -332,10 +410,7 @@ export async function recordPayment(billId, data, userId) {
         throw new HttpError(400, `${payer.name} has only ${payerRemaining.toFixed(2)} remaining`)
       }
     }
-    if (
-      amount >= remaining &&
-      hasUnassignedBillItems(bill.items)
-    ) {
+    if (amount >= remaining && hasUnassignedBillItems(bill.items)) {
       throw new HttpError(400, 'Assign all bill items to payers before fully paying this bill')
     }
 
@@ -350,6 +425,74 @@ export async function recordPayment(billId, data, userId) {
         receivedById: userId,
       },
     })
+
+    return recalculateBillFinancials(tx, billId)
+  })
+}
+
+export async function closeTab(billId, { writeOffReason } = {}, user) {
+  return prisma.$transaction(async (tx) => {
+    const bill = await tx.bill.findUnique({
+      where: { id: billId },
+      include: {
+        items: { include: { payerShares: true } },
+        sessions: true,
+        gamingSession: true,
+        payers: true,
+      },
+    })
+    if (!bill) throw new HttpError(404, 'Tab not found')
+    if (bill.status === 'VOID') throw new HttpError(400, 'Cannot close a voided tab')
+
+    const activeSessions = [
+      ...(bill.gamingSession ? [bill.gamingSession] : []),
+      ...(bill.sessions || []),
+    ].filter((s) => s.status === 'ACTIVE')
+
+    if (activeSessions.length > 0) {
+      throw new HttpError(400, `End active gaming session(s) (${activeSessions.map((s) => s.resourceLabel).join(', ')}) before closing this tab`)
+    }
+    if (hasUnassignedBillItems(bill.items)) {
+      throw new HttpError(400, 'Assign every item to a payer before closing this tab')
+    }
+
+    const remaining = roundMoney(toNumber(bill.total) - toNumber(bill.amountPaid))
+    if (remaining > 0.01) {
+      if (!writeOffReason) {
+        throw new HttpError(400, `Tab still has an outstanding balance of ₹${remaining.toFixed(2)}. Collect payment or record an authorized write-off.`)
+      }
+      if (user.role !== 'ADMIN') {
+        throw new HttpError(403, 'Only an administrator can authorize a balance write-off to close a tab')
+      }
+      await tx.billItem.create({
+        data: {
+          billId,
+          billPayerId: bill.payers[0]?.id || null,
+          type: 'ADJUSTMENT',
+          description: `Authorized write-off: ${writeOffReason}`,
+          quantity: 1,
+          unitPrice: -remaining,
+          lineTotal: -remaining,
+        },
+      })
+      await tx.bill.update({
+        where: { id: billId },
+        data: { writeOffAmount: remaining, writeOffReason },
+      })
+    }
+
+    await tx.bill.update({
+      where: { id: billId },
+      data: { closedAt: new Date(), closedById: user.id },
+    })
+
+    await recordAuditLog({
+      actorId: user.id,
+      action: 'GROUP_TAB_CLOSED',
+      entityType: 'Bill',
+      entityId: billId,
+      details: { billNumber: bill.billNumber, writeOffAmount: remaining > 0.01 ? remaining : 0, writeOffReason: writeOffReason || null },
+    }, tx)
 
     return recalculateBillFinancials(tx, billId)
   })
@@ -371,11 +514,19 @@ export async function reversePayment(paymentId, reversalReason, userId) {
       },
     })
 
+    await recordAuditLog({
+      actorId: userId,
+      action: 'PAYMENT_REVERSED',
+      entityType: 'Payment',
+      entityId: paymentId,
+      details: { billId: payment.billId, amount: payment.amount, method: payment.method, reversalReason },
+    }, tx)
+
     return recalculateBillFinancials(tx, payment.billId)
   })
 }
 
-export async function voidBill(billId) {
+export async function voidBill(billId, actorId = null) {
   const bill = await prisma.bill.findUnique({
     where: { id: billId },
     include: { payments: true },
@@ -385,9 +536,19 @@ export async function voidBill(billId) {
     throw new HttpError(400, 'Reverse all succeeded payments before voiding this bill')
   }
 
-  return prisma.bill.update({
+  const updated = await prisma.bill.update({
     where: { id: billId },
     data: { status: 'VOID' },
     include: billInclude,
   })
+
+  await recordAuditLog({
+    actorId,
+    action: 'BILL_VOIDED',
+    entityType: 'Bill',
+    entityId: billId,
+    details: { billNumber: bill.billNumber },
+  })
+
+  return updated
 }

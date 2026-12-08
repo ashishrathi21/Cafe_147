@@ -1,14 +1,29 @@
 import { prisma } from '../config/database.js'
 import { HttpError } from '../utils/http-error.js'
 import { generateReferenceCode, roundMoney, toNumber } from '../utils/money.js'
+import { recordAuditLog } from './audit.service.js'
 import { recalculateBillFinancials } from './bills.service.js'
+import { getBusinessSettings } from './settings.service.js'
+import { resolvePublicTable } from './tables.service.js'
 
 const orderInclude = {
   items: true,
+  table: { select: { id: true, tableNumber: true, name: true, code: true } },
+  attachedTab: {
+    select: {
+      id: true,
+      billNumber: true,
+      tabName: true,
+      status: true,
+      total: true,
+      amountPaid: true,
+    },
+  },
   bill: {
     select: {
       id: true,
       billNumber: true,
+      tabName: true,
       status: true,
       total: true,
       amountPaid: true,
@@ -16,13 +31,14 @@ const orderInclude = {
   },
 }
 
-async function resolveOrderLines(tx, requestedItems, { publicOnly }) {
+async function resolveOrderLines(tx, requestedItems, { publicOnly, counterOnly }) {
   const ids = [...new Set(requestedItems.map((i) => i.productId))]
   const products = await tx.product.findMany({
     where: {
       id: { in: ids },
       isActive: true,
-      ...(publicOnly ? { publicOrderEnabled: true } : {}),
+      ...(counterOnly ? { counterOrderEnabled: true } : {}),
+      ...(publicOnly ? { publicOrderEnabled: true, category: { is: { isActive: true, publicOrderEnabled: true } } } : {}),
     },
   })
   const productMap = new Map(products.map((p) => [p.id, p]))
@@ -35,7 +51,7 @@ async function resolveOrderLines(tx, requestedItems, { publicOnly }) {
     if (!product) {
       throw new HttpError(400, 'One or more selected products are unavailable')
     }
-    if (product.stockQuantity < item.quantity) {
+    if (product.stockTracked && product.stockQuantity < item.quantity) {
       throw new HttpError(400, `Insufficient stock for ${product.name} (${product.stockQuantity} left)`)
     }
     const unitPrice = toNumber(product.price)
@@ -53,8 +69,13 @@ async function resolveOrderLines(tx, requestedItems, { publicOnly }) {
   return { lines, total }
 }
 
-async function createBillForOrder(tx, order, lines, total, source, userId) {
+async function deductOrderStockOnce(tx, order, lines, reasonPrefix, userId = null) {
+  if (order.stockDeducted) return
   for (const line of lines) {
+    const product = await tx.product.findUnique({ where: { id: line.productId } })
+    if (!product) throw new HttpError(400, `${line.productName} is no longer available`)
+    if (!product.stockTracked) continue
+
     const updated = await tx.product.updateMany({
       where: { id: line.productId, stockQuantity: { gte: line.quantity } },
       data: { stockQuantity: { decrement: line.quantity } },
@@ -62,22 +83,32 @@ async function createBillForOrder(tx, order, lines, total, source, userId) {
     if (updated.count === 0) {
       throw new HttpError(400, `Insufficient stock for ${line.productName}`)
     }
-    const product = await tx.product.findUnique({ where: { id: line.productId }, select: { stockQuantity: true } })
+    const after = await tx.product.findUnique({ where: { id: line.productId }, select: { stockQuantity: true } })
     await tx.inventoryStockMovement.create({
       data: {
         productId: line.productId,
         type: 'SALE',
         quantity: -line.quantity,
-        balanceAfter: product.stockQuantity,
-        reason: `Sale from ${order.orderNumber}`,
+        balanceAfter: after.stockQuantity,
+        reason: `${reasonPrefix} (${order.orderNumber})`,
         createdById: userId,
       },
     })
   }
+  await tx.order.update({
+    where: { id: order.id },
+    data: { stockDeducted: true },
+  })
+}
+
+async function createBillForOrder(tx, order, lines, total, source, userId) {
+  await deductOrderStockOnce(tx, order, lines, `Sale from ${source}`, userId)
 
   const bill = await tx.bill.create({
     data: {
-      billNumber: generateReferenceCode('BILL'),
+      billNumber: generateReferenceCode('TAB'),
+      tabName: order.reference || order.table?.name || 'Walk-in Sale',
+      tableId: order.tableId || null,
       source,
       orderId: order.id,
       status: total === 0 ? 'PAID' : 'UNPAID',
@@ -85,16 +116,18 @@ async function createBillForOrder(tx, order, lines, total, source, userId) {
       total,
       amountPaid: 0,
       createdById: userId,
-      items: { create: lines.map((line) => ({
-        type: 'PRODUCT',
-        productId: line.productId,
-        description: line.productName,
-        quantity: line.quantity,
-        unitPrice: line.unitPrice,
-        lineTotal: line.lineTotal,
-      })) },
+      items: {
+        create: lines.map((line) => ({
+          type: 'PRODUCT',
+          productId: line.productId,
+          description: line.productName,
+          quantity: line.quantity,
+          unitPrice: line.unitPrice,
+          lineTotal: line.lineTotal,
+        })),
+      },
       payers: {
-        create: { name: order.reference || 'Walk-in Customer', allocated: 0 },
+        create: { name: order.reference || order.table?.name || 'Walk-in Customer', allocated: 0 },
       },
     },
   })
@@ -103,105 +136,80 @@ async function createBillForOrder(tx, order, lines, total, source, userId) {
     where: { billId: bill.id },
     select: { id: true },
   })
-  if (!payer) throw new HttpError(500, 'Could not create the counter sale payer')
+  if (!payer) throw new HttpError(500, 'Could not create the order payer')
   await tx.billItem.updateMany({
     where: { billId: bill.id },
     data: { billPayerId: payer.id },
+  })
+  await tx.order.update({
+    where: { id: order.id },
+    data: { attachedBillId: bill.id },
   })
 
   return recalculateBillFinancials(tx, bill.id)
 }
 
 export async function createPublicOrder(data) {
+  const settings = await getBusinessSettings()
+  if (!settings.qrOrderingEnabled) {
+    throw new HttpError(403, 'Customer QR ordering is currently paused. Please order at the counter.')
+  }
+
+  let table = null
+  if (data.tableCode) {
+    table = await resolvePublicTable(data.tableCode)
+  }
+
   return prisma.$transaction(async (tx) => {
-    const { lines } = await resolveOrderLines(tx, data.items, { publicOnly: true })
+    const { lines } = await resolveOrderLines(tx, data.items, { publicOnly: true, counterOnly: false })
     return tx.order.create({
       data: {
         orderNumber: generateReferenceCode('ORD'),
-        reference: data.reference || null,
+        tableId: table?.id || null,
+        reference: table ? table.name : (data.reference || null),
         customerNote: data.customerNote || null,
         status: 'PENDING',
+        stockDeducted: false,
         items: { create: lines },
       },
-      include: { items: true },
+      include: orderInclude,
     })
   })
 }
 
 export async function createCounterOrder(data, userId) {
   return prisma.$transaction(async (tx) => {
-    const { lines, total } = await resolveOrderLines(tx, data.items, { publicOnly: false })
+    const { lines, total } = await resolveOrderLines(tx, data.items, { publicOnly: false, counterOnly: true })
     const order = await tx.order.create({
       data: {
         orderNumber: generateReferenceCode('ORD'),
         reference: data.reference || 'Counter Sale',
         customerNote: data.customerNote || null,
         status: 'COMPLETED',
+        stockDeducted: false,
         items: { create: lines },
       },
-      include: { items: true },
+      include: { ...orderInclude, items: true },
     })
 
     const bill = await createBillForOrder(tx, order, lines, total, 'COUNTER_SALE', userId)
-    return { order, bill }
+    return { order: await tx.order.findUnique({ where: { id: order.id }, include: orderInclude }), bill }
   })
 }
 
-export async function attachOrderToBill(orderId, billId) {
+export async function attachOrderToBill(orderId, billId, userId = null) {
   return prisma.$transaction(async (tx) => {
-    const claimed = await tx.order.updateMany({
-      where: { id: orderId, status: { in: ['PENDING', 'PREPARING', 'READY'] } },
-      data: { status: 'COMPLETED' },
-    })
-    if (claimed.count !== 1) {
-      throw new HttpError(409, 'This order is no longer available to attach to a tab')
-    }
-
     const [order, bill] = await Promise.all([
       tx.order.findUnique({ where: { id: orderId }, include: { items: true, bill: true } }),
       tx.bill.findUnique({ where: { id: billId } }),
     ])
     if (!order) throw new HttpError(404, 'Order not found')
-    if (order.bill) throw new HttpError(409, 'This order already has a bill')
-    if (!bill) throw new HttpError(404, 'Bill not found')
-    if (bill.status === 'VOID') throw new HttpError(400, 'Cannot attach an order to a voided bill')
+    if (order.status === 'CANCELLED') throw new HttpError(400, 'Cancelled orders cannot be attached to a tab')
+    if (order.bill || order.attachedBillId) throw new HttpError(409, 'This order is already attached to a tab')
+    if (!bill) throw new HttpError(404, 'Target tab not found')
+    if (bill.status === 'VOID') throw new HttpError(400, 'Cannot attach an order to a voided tab')
 
-    const quantities = new Map()
-    for (const item of order.items) {
-      quantities.set(item.productId, (quantities.get(item.productId) || 0) + item.quantity)
-    }
-    const products = await tx.product.findMany({
-      where: { id: { in: [...quantities.keys()] }, isActive: true },
-    })
-    const productMap = new Map(products.map((product) => [product.id, product]))
-    for (const [productId, quantity] of quantities) {
-      const product = productMap.get(productId)
-      if (!product) throw new HttpError(400, 'One or more ordered products are no longer available')
-      if (product.stockQuantity < quantity) {
-        throw new HttpError(400, `Insufficient stock for ${product.name} (${product.stockQuantity} left)`)
-      }
-    }
-
-    for (const [productId, quantity] of quantities) {
-      const product = productMap.get(productId)
-      const updated = await tx.product.updateMany({
-        where: { id: productId, isActive: true, stockQuantity: { gte: quantity } },
-        data: { stockQuantity: { decrement: quantity } },
-      })
-      if (updated.count !== 1) {
-        throw new HttpError(409, `Stock changed while attaching ${product.name}; refresh and try again`)
-      }
-      await tx.inventoryStockMovement.create({
-        data: {
-          productId,
-          type: 'SALE',
-          quantity: -quantity,
-          balanceAfter: product.stockQuantity - quantity,
-          reason: `QR order ${order.orderNumber} added to bill ${bill.billNumber}`,
-          createdById: null,
-        },
-      })
-    }
+    await deductOrderStockOnce(tx, order, order.items, `QR order attached to ${bill.billNumber}`, userId)
 
     await tx.billItem.createMany({
       data: order.items.map((item) => ({
@@ -214,6 +222,20 @@ export async function attachOrderToBill(orderId, billId) {
         lineTotal: item.lineTotal,
       })),
     })
+
+    await tx.order.update({
+      where: { id: orderId },
+      data: { status: 'COMPLETED', attachedBillId: billId },
+    })
+
+    await recordAuditLog({
+      actorId: userId,
+      action: 'ORDER_ATTACHED_TO_TAB',
+      entityType: 'Order',
+      entityId: orderId,
+      details: { orderNumber: order.orderNumber, billId, billNumber: bill.billNumber },
+    }, tx)
+
     const updatedBill = await recalculateBillFinancials(tx, billId)
     const updatedOrder = await tx.order.findUnique({ where: { id: orderId }, include: orderInclude })
     return { order: updatedOrder, bill: updatedBill }
@@ -226,7 +248,7 @@ export async function listOrders({ status } = {}) {
     where,
     include: orderInclude,
     orderBy: { createdAt: 'desc' },
-    take: 60,
+    take: 80,
   })
 }
 
@@ -234,7 +256,7 @@ export async function updateOrderStatus(orderId, status, userId) {
   return prisma.$transaction(async (tx) => {
     const order = await tx.order.findUnique({
       where: { id: orderId },
-      include: { items: true, bill: true },
+      include: { items: true, bill: true, table: true },
     })
     if (!order) {
       throw new HttpError(404, 'Order not found')
@@ -249,7 +271,8 @@ export async function updateOrderStatus(orderId, status, userId) {
       include: orderInclude,
     })
 
-    if ((status === 'READY' || status === 'COMPLETED') && !order.bill) {
+    // Only create a standalone bill if the order is NOT already attached to a Group Tab
+    if ((status === 'READY' || status === 'COMPLETED') && !order.bill && !order.attachedBillId) {
       const total = roundMoney(order.items.reduce((sum, i) => sum + toNumber(i.lineTotal), 0))
       await createBillForOrder(tx, order, order.items, total, 'QR_ORDER', userId)
       return tx.order.findUnique({ where: { id: orderId }, include: orderInclude })

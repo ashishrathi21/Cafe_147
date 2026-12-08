@@ -113,7 +113,7 @@ export function calculateReportSummary({
     })
     rows.push({
       Period: periodKey,
-      Metric: 'Net sales less expenses',
+      Metric: 'Operating surplus (sales less expenses)',
       'Category Type': '',
       'Payment Method': '',
       Amount: roundMoney(totalSales - expensesForPeriod),

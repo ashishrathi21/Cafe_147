@@ -17,9 +17,11 @@ function salesDetailRows(bills, categoryFilter) {
       return {
         Date: item.createdAt,
         'Transaction / Bill Number': bill.billNumber,
+        Table: bill.table?.name || '',
         Category: item.type === 'GAMING' ? 'Gaming' : item.product?.category?.name || 'Other',
         'Category Type': getItemCategoryType(item),
         Description: item.description,
+        Quantity: toNumber(item.quantity),
         Amount: toNumber(item.lineTotal),
         'Payment Method': getBillPaymentMethodLabel(bill),
         'Payer / Customer': payerNames.join(', ') || bill.order?.reference || bill.payers.map((payer) => payer.name).join(', '),
@@ -83,19 +85,15 @@ function expenseDetailRows(expenses) {
 
 function closingDetailRows(closings) {
   return closings.flatMap((closing) => [
-    { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Sales', Amount: toNumber(closing.totalSales), 'Payment Method': '', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
-    { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Cash collected', Amount: toNumber(closing.cashCollected), 'Payment Method': 'CASH', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
-    { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'UPI collected', Amount: toNumber(closing.upiCollected), 'Payment Method': 'UPI', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
-    { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Credit card collected', Amount: toNumber(closing.cardCollected), 'Payment Method': 'CREDIT_CARD', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
-    { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Other sales', Amount: toNumber(closing.otherSales), 'Payment Method': '', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
-    { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Cash difference', Amount: toNumber(closing.cashDifference), 'Payment Method': 'CASH', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': 'CLOSED' },
-    ...(closing.overrideReason
-      ? [{ Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Gaming-session override reason', Amount: '', 'Payment Method': '', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': closing.overrideReason }]
-      : []),
+    { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Sales', Amount: toNumber(closing.totalSales), 'Payment Method': '', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': closing.status || 'CLOSED' },
+    { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Cash collected', Amount: toNumber(closing.cashCollected), 'Payment Method': 'CASH', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': closing.status || 'CLOSED' },
+    { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'UPI collected', Amount: toNumber(closing.upiCollected), 'Payment Method': 'UPI', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': closing.status || 'CLOSED' },
+    { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Credit card collected', Amount: toNumber(closing.cardCollected), 'Payment Method': 'CREDIT_CARD', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': closing.status || 'CLOSED' },
+    { Date: closing.businessDate, 'Transaction / Bill Number': closing.id, Category: 'Day Closing', Description: 'Cash difference', Amount: toNumber(closing.cashDifference), 'Payment Method': 'CASH', 'Payer / Customer': '', 'Staff Member': closing.closedBy.name, 'Payment Status': closing.discrepancyReason || closing.status || 'CLOSED' },
   ])
 }
 
-export async function getLedgerData({ period, from, to }) {
+export async function getLedgerData({ period, from, to, method, status, tableId, search }) {
   let reportBounds
   try {
     reportBounds = getBusinessPeriodBounds(period || 'today', {
@@ -110,8 +108,13 @@ export async function getLedgerData({ period, from, to }) {
   const dateRange = { gte: reportBounds.start, lte: reportBounds.end }
   const [bills, payments, outstandingBills, expenses, voidBills, reversedPayments] = await Promise.all([
     prisma.bill.findMany({
-      where: { status: { not: 'VOID' }, items: { some: { createdAt: dateRange } } },
+      where: {
+        status: status ? status : { not: 'VOID' },
+        ...(tableId ? { tableId } : {}),
+        items: { some: { createdAt: dateRange } },
+      },
       include: {
+        table: { select: { id: true, name: true } },
         items: {
           where: { createdAt: dateRange },
           include: {
@@ -124,7 +127,7 @@ export async function getLedgerData({ period, from, to }) {
         payments: { where: { status: 'SUCCEEDED' }, select: { method: true, status: true } },
         order: { select: { reference: true } },
       },
-      orderBy: { createdAt: 'asc' },
+      orderBy: { createdAt: 'desc' },
     }),
     prisma.payment.findMany({
       where: { createdAt: dateRange },
@@ -150,10 +153,12 @@ export async function getLedgerData({ period, from, to }) {
       },
     }),
   ])
-  const categoryTotals = { GAMING: 0, FOOD: 0, BEVERAGE: 0, CIGARETTE: 0, OTHER: 0 }
+
+  const categoryTotals = { GAMING: 0, FOOD: 0, BEVERAGE: 0, SNACK: 0, CIGARETTE: 0, OTHER: 0 }
   const salesByPeriod = {}
   let totalSales = 0
-  const rows = bills.flatMap((bill) => bill.items.map((item) => {
+
+  let rows = bills.flatMap((bill) => bill.items.map((item) => {
     const categoryType = getItemCategoryType(item)
     const amount = toNumber(item.lineTotal)
     categoryTotals[categoryType] = roundMoney((categoryTotals[categoryType] || 0) + amount)
@@ -167,6 +172,8 @@ export async function getLedgerData({ period, from, to }) {
     return {
       date: item.createdAt,
       billNumber: bill.billNumber,
+      tabName: bill.tabName || '',
+      tableName: bill.table?.name || '',
       description: item.description,
       categoryType,
       quantity: toNumber(item.quantity),
@@ -176,6 +183,21 @@ export async function getLedgerData({ period, from, to }) {
       status: bill.status,
     }
   }))
+
+  if (method) {
+    rows = rows.filter((row) => row.method.includes(method))
+  }
+  if (search) {
+    const q = search.trim().toLowerCase()
+    rows = rows.filter((row) =>
+      row.billNumber.toLowerCase().includes(q)
+      || row.description.toLowerCase().includes(q)
+      || row.payer.toLowerCase().includes(q)
+      || row.tabName.toLowerCase().includes(q)
+      || row.tableName.toLowerCase().includes(q),
+    )
+  }
+
   const paymentTotals = { CASH: 0, UPI: 0, CREDIT_CARD: 0 }
   for (const payment of payments) {
     if (payment.status !== 'SUCCEEDED' || payment.bill.status === 'VOID') continue
@@ -191,6 +213,7 @@ export async function getLedgerData({ period, from, to }) {
     categoryTotals,
     paymentTotals,
     totalExpenses,
+    operatingSurplus: roundMoney(totalSales - totalExpenses),
     net: roundMoney(totalSales - totalExpenses),
     salesByPeriod,
     outstanding: roundMoney(outstandingBills.reduce(
@@ -198,12 +221,12 @@ export async function getLedgerData({ period, from, to }) {
       0,
     )),
     rows,
-    exceptions: { voidBills: voidBills, reversedPayments },
+    exceptions: { voidBills, reversedPayments },
   }
 }
 
 export async function generateReport({ category, period, from, to, format }) {
-  const allowed = ['overall', 'gaming', 'food', 'beverage', 'cigarette', 'other', 'expense', 'payment', 'outstanding', 'inventory', 'closing']
+  const allowed = ['overall', 'gaming', 'food', 'beverage', 'snack', 'cigarette', 'other', 'expense', 'payment', 'outstanding', 'inventory', 'closing']
   if (!allowed.includes(category)) throw new HttpError(400, 'Unknown report category')
   let reportBounds
   try {
@@ -223,6 +246,7 @@ export async function generateReport({ category, period, from, to, format }) {
     prisma.bill.findMany({
       where: { status: { not: 'VOID' }, items: { some: { createdAt: dateRange } } },
       include: {
+        table: { select: { name: true } },
         items: {
           where: { createdAt: dateRange },
           include: {

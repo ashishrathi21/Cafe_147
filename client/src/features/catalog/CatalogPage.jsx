@@ -1,52 +1,57 @@
-import { Package, Plus } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { useAuth } from '../auth/AuthContext'
+import { Coffee, Edit3, Package, Plus, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
 import { api, getErrorMessage } from '../auth/api'
 import { formatCurrency } from '../../lib/format'
 
 const CATEGORY_TYPES = [
   ['FOOD', 'Food'],
-  ['BEVERAGE', 'Beverage'],
-  ['CIGARETTE', 'Cigarette'],
+  ['BEVERAGE', 'Beverages'],
+  ['SNACK', 'Snacks'],
+  ['CIGARETTE', 'Cigarettes'],
   ['OTHER', 'Other'],
 ]
 
-function fetchCatalogData() {
-  return Promise.all([
-    api.get('/catalog/categories'),
-    api.get('/catalog/products'),
-  ])
+const EMPTY_PRODUCT = {
+  categoryId: '',
+  name: '',
+  description: '',
+  sku: '',
+  imageUrl: '',
+  price: '',
+  costPrice: '',
+  stockTracked: true,
+  stockQuantity: '20',
+  lowStockThreshold: '5',
+  publicOrderEnabled: true,
+  counterOrderEnabled: true,
+  isActive: true,
 }
 
 export default function CatalogPage() {
-  const { user } = useAuth()
-  const isAdmin = user?.role === 'ADMIN'
   const [categories, setCategories] = useState([])
   const [products, setProducts] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
-  const [newCategory, setNewCategory] = useState({ name: '', type: 'FOOD' })
-  const [editingCategoryId, setEditingCategoryId] = useState(null)
-  const [editingCategory, setEditingCategory] = useState({ name: '', type: 'OTHER' })
-  const [form, setForm] = useState({
-    categoryId: '',
-    name: '',
-    sku: '',
-    price: '',
-    stockQuantity: '20',
-    lowStockThreshold: '5',
-    publicOrderEnabled: true,
-  })
+  const [newCategory, setNewCategory] = useState({ name: '', type: 'FOOD', displayOrder: 0, publicOrderEnabled: true })
+  const [editingCategory, setEditingCategory] = useState(null)
 
-  async function loadData() {
+  const [productForm, setProductForm] = useState(EMPTY_PRODUCT)
+  const [editingProductId, setEditingProductId] = useState(null)
+
+  const loadData = useCallback(async () => {
     try {
-      const [catRes, prodRes] = await fetchCatalogData()
+      const [catRes, prodRes] = await Promise.all([
+        api.get('/catalog/categories'),
+        api.get('/catalog/products'),
+      ])
       setCategories(catRes.data.categories)
       setProducts(prodRes.data.products)
-      if (catRes.data.categories.length && !form.categoryId) {
-        setForm((prev) => ({ ...prev, categoryId: catRes.data.categories[0].id }))
+      if (catRes.data.categories.length) {
+        setProductForm((prev) => (
+          prev.categoryId ? prev : { ...prev, categoryId: catRes.data.categories[0].id }
+        ))
       }
       setError('')
     } catch (requestError) {
@@ -54,99 +59,115 @@ export default function CatalogPage() {
     } finally {
       setLoading(false)
     }
-  }
-
-  useEffect(() => {
-    let active = true
-    fetchCatalogData()
-      .then(([catRes, prodRes]) => {
-        if (!active) return
-        setCategories(catRes.data.categories)
-        setProducts(prodRes.data.products)
-        setForm((previous) => ({
-          ...previous,
-          categoryId: previous.categoryId || catRes.data.categories[0]?.id || '',
-        }))
-        setError('')
-      })
-      .catch((requestError) => {
-        if (active) setError(getErrorMessage(requestError))
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
   }, [])
 
-  async function handleAddCategory(event) {
-    event.preventDefault()
-    if (!newCategory.name.trim()) return
-    setError('')
-    try {
-      await api.post('/catalog/categories', { ...newCategory, name: newCategory.name.trim() })
-      setNewCategory({ name: '', type: 'FOOD' })
-      setNotice('Category created.')
-      await loadData()
-    } catch (requestError) {
-      setError(getErrorMessage(requestError))
-    }
-  }
+  useEffect(() => {
+    Promise.resolve().then(loadData)
+  }, [loadData])
 
-  async function handleUpdateCategory(event) {
-    event.preventDefault()
-    setError('')
-    try {
-      await api.patch(`/catalog/categories/${editingCategoryId}`, {
-        ...editingCategory,
-        name: editingCategory.name.trim(),
-      })
-      setEditingCategoryId(null)
-      setNotice('Category updated.')
-      await loadData()
-    } catch (requestError) {
-      setError(getErrorMessage(requestError))
-    }
-  }
-
-  async function handleAddProduct(event) {
+  async function handleSaveCategory(event) {
     event.preventDefault()
     setError('')
     setNotice('')
     try {
-      await api.post('/catalog/products', {
-        ...form,
-        price: Number(form.price),
-        stockQuantity: Number(form.stockQuantity),
-        lowStockThreshold: Number(form.lowStockThreshold),
-      })
-      setForm((prev) => ({ ...prev, name: '', sku: '', price: '' }))
-      setNotice('Product added to catalog.')
+      if (editingCategory) {
+        await api.patch(`/catalog/categories/${editingCategory.id}`, {
+          name: editingCategory.name,
+          type: editingCategory.type,
+          displayOrder: Number(editingCategory.displayOrder || 0),
+          publicOrderEnabled: editingCategory.publicOrderEnabled,
+          isActive: editingCategory.isActive,
+        })
+        setEditingCategory(null)
+        setNotice('Category updated.')
+      } else {
+        await api.post('/catalog/categories', {
+          ...newCategory,
+          displayOrder: Number(newCategory.displayOrder || 0),
+        })
+        setNewCategory({ name: '', type: 'FOOD', displayOrder: 0, publicOrderEnabled: true })
+        setNotice('Category created.')
+      }
       await loadData()
     } catch (requestError) {
       setError(getErrorMessage(requestError))
     }
   }
 
-  async function adjustStock(product, delta) {
+  async function handleDeleteCategory(category) {
+    if (!window.confirm(`Delete category "${category.name}"?`)) return
     setError('')
     try {
-      await api.patch(`/catalog/products/${product.id}`, {
-        stockQuantity: Math.max(0, product.stockQuantity + delta),
-      })
+      await api.delete(`/catalog/categories/${category.id}`)
+      setNotice('Category deleted.')
       await loadData()
     } catch (requestError) {
       setError(getErrorMessage(requestError))
     }
   }
 
-  async function togglePublicOrder(product) {
+  async function handleSaveProduct(event) {
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    try {
+      const payload = {
+        categoryId: productForm.categoryId,
+        name: productForm.name.trim(),
+        description: productForm.description.trim() || null,
+        sku: productForm.sku.trim() || null,
+        imageUrl: productForm.imageUrl.trim() || null,
+        price: Number(productForm.price),
+        costPrice: productForm.costPrice === '' ? null : Number(productForm.costPrice),
+        stockTracked: productForm.stockTracked,
+        stockQuantity: Number(productForm.stockQuantity),
+        lowStockThreshold: Number(productForm.lowStockThreshold),
+        publicOrderEnabled: productForm.publicOrderEnabled,
+        counterOrderEnabled: productForm.counterOrderEnabled,
+        isActive: productForm.isActive,
+      }
+
+      if (editingProductId) {
+        await api.patch(`/catalog/products/${editingProductId}`, payload)
+        setEditingProductId(null)
+        setNotice('Product updated.')
+      } else {
+        await api.post('/catalog/products', payload)
+        setNotice('Product added to menu.')
+      }
+      setProductForm({ ...EMPTY_PRODUCT, categoryId: categories[0]?.id || '' })
+      await loadData()
+    } catch (requestError) {
+      setError(getErrorMessage(requestError))
+    }
+  }
+
+  function startEditProduct(product) {
+    setEditingProductId(product.id)
+    setProductForm({
+      categoryId: product.categoryId,
+      name: product.name,
+      description: product.description || '',
+      sku: product.sku || '',
+      imageUrl: product.imageUrl || '',
+      price: String(product.price),
+      costPrice: product.costPrice !== null && product.costPrice !== undefined ? String(product.costPrice) : '',
+      stockTracked: product.stockTracked,
+      stockQuantity: String(product.stockQuantity),
+      lowStockThreshold: String(product.lowStockThreshold),
+      publicOrderEnabled: product.publicOrderEnabled,
+      counterOrderEnabled: product.counterOrderEnabled,
+      isActive: product.isActive,
+    })
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  async function handleDeleteOrArchiveProduct(product) {
+    if (!window.confirm(`Remove or archive "${product.name}"?`)) return
     setError('')
     try {
-      await api.patch(`/catalog/products/${product.id}`, {
-        publicOrderEnabled: !product.publicOrderEnabled,
-      })
+      const { data } = await api.delete(`/catalog/products/${product.id}`)
+      setNotice(data.archived ? `${product.name} archived (linked to historical sales).` : `${product.name} deleted.`)
       await loadData()
     } catch (requestError) {
       setError(getErrorMessage(requestError))
@@ -155,217 +176,371 @@ export default function CatalogPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-950">Catalog & Inventory</h1>
-        <p className="text-sm text-slate-500">Manage food, beverages, snacks, stock thresholds, and QR menu visibility</p>
-      </div>
+      <header>
+        <h1 className="text-2xl font-bold tracking-tight text-white">Menu &amp; Product Management</h1>
+        <p className="mt-1 text-sm text-slate-400">
+          Manage dynamic categories, selling/cost prices, product images, and Counter vs. QR menu visibility
+        </p>
+      </header>
 
-      {error && <p role="alert" className="rounded-xl bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
-      {notice && <p className="rounded-xl bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
+      {error && <p role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{error}</p>}
+      {notice && <p role="status" className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">{notice}</p>}
 
-      {isAdmin && (
-        <div className="grid gap-6 lg:grid-cols-[1fr_2fr]">
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h2 className="mb-3 text-base font-semibold text-slate-900">Categories</h2>
-            <form className="space-y-2" onSubmit={handleAddCategory}>
+      <div className="grid gap-6 xl:grid-cols-[1fr_1.5fr]">
+        {/* Category Management */}
+        <section className="rounded-2xl border border-slate-800 bg-[#131820] p-6">
+          <h2 className="mb-4 text-base font-semibold text-white">
+            {editingCategory ? `Edit Category · ${editingCategory.name}` : 'Categories'}
+          </h2>
+          <form className="space-y-3" onSubmit={handleSaveCategory}>
+            <div className="grid grid-cols-2 gap-2">
               <input
-                className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                onChange={(e) => setNewCategory((previous) => ({ ...previous, name: e.target.value }))}
-                placeholder="New category…"
+                className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+                onChange={(e) =>
+                  editingCategory
+                    ? setEditingCategory((c) => ({ ...c, name: e.target.value }))
+                    : setNewCategory((c) => ({ ...c, name: e.target.value }))
+                }
+                placeholder="Category name"
                 required
-                value={newCategory.name}
+                value={editingCategory ? editingCategory.name : newCategory.name}
               />
               <select
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                onChange={(e) => setNewCategory((previous) => ({ ...previous, type: e.target.value }))}
-                required
-                value={newCategory.type}
+                className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+                onChange={(e) =>
+                  editingCategory
+                    ? setEditingCategory((c) => ({ ...c, type: e.target.value }))
+                    : setNewCategory((c) => ({ ...c, type: e.target.value }))
+                }
+                value={editingCategory ? editingCategory.type : newCategory.type}
               >
-                {CATEGORY_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                {CATEGORY_TYPES.map(([val, label]) => (
+                  <option key={val} value={val}>{label}</option>
+                ))}
               </select>
-              <button className="w-full rounded-xl bg-emerald-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-emerald-700" type="submit">
-                Add
-              </button>
-            </form>
-            <div className="mt-4 space-y-2">
-              {categories.map((cat) => editingCategoryId === cat.id ? (
-                <form className="grid gap-2 rounded-xl border border-amber-300 bg-amber-50/50 p-2" key={cat.id} onSubmit={handleUpdateCategory}>
-                  <input
-                    className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
-                    onChange={(e) => setEditingCategory((previous) => ({ ...previous, name: e.target.value }))}
-                    required
-                    value={editingCategory.name}
-                  />
-                  <select
-                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
-                    onChange={(e) => setEditingCategory((previous) => ({ ...previous, type: e.target.value }))}
-                    required
-                    value={editingCategory.type}
-                  >
-                    {CATEGORY_TYPES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                  </select>
-                  <div className="flex gap-2">
-                    <button className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700" type="submit">Save</button>
-                    <button className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs" onClick={() => setEditingCategoryId(null)} type="button">Cancel</button>
-                  </div>
-                </form>
-              ) : (
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2" key={cat.id}>
-                  <span className="text-xs font-medium text-slate-700">
-                    {cat.name} · {cat.type} ({cat._count?.products || 0})
-                  </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="flex items-center gap-2 text-xs text-slate-300">
+                <span>Order:</span>
+                <input
+                  className="w-16 rounded-lg border border-slate-700 bg-[#0b0f15] px-2 py-1 text-sm text-white"
+                  min="0"
+                  onChange={(e) =>
+                    editingCategory
+                      ? setEditingCategory((c) => ({ ...c, displayOrder: e.target.value }))
+                      : setNewCategory((c) => ({ ...c, displayOrder: e.target.value }))
+                  }
+                  type="number"
+                  value={editingCategory ? editingCategory.displayOrder : newCategory.displayOrder}
+                />
+              </label>
+              <label className="flex items-center gap-2 text-xs text-slate-300">
+                <input
+                  checked={editingCategory ? editingCategory.publicOrderEnabled : newCategory.publicOrderEnabled}
+                  onChange={(e) =>
+                    editingCategory
+                      ? setEditingCategory((c) => ({ ...c, publicOrderEnabled: e.target.checked }))
+                      : setNewCategory((c) => ({ ...c, publicOrderEnabled: e.target.checked }))
+                  }
+                  type="checkbox"
+                />
+                Public QR Visible
+              </label>
+              <div className="flex gap-2">
+                {editingCategory && (
                   <button
-                    className="text-xs font-semibold text-emerald-700 hover:underline"
-                    onClick={() => {
-                      setEditingCategoryId(cat.id)
-                      setEditingCategory({ name: cat.name, type: cat.type })
-                    }}
+                    className="rounded-xl border border-slate-700 px-3 py-2 text-xs text-slate-300"
+                    onClick={() => setEditingCategory(null)}
                     type="button"
                   >
-                    Edit
+                    Cancel
+                  </button>
+                )}
+                <button className="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950" type="submit">
+                  {editingCategory ? 'Update' : 'Add Category'}
+                </button>
+              </div>
+            </div>
+          </form>
+
+          <div className="mt-5 space-y-2">
+            {categories.map((cat) => (
+              <div key={cat.id} className="flex items-center justify-between rounded-xl border border-slate-800 bg-[#0b0f15] px-3.5 py-2.5 text-sm">
+                <div>
+                  <span className="font-semibold text-white">{cat.name}</span>
+                  <span className="ml-2 text-xs text-slate-400">
+                    {cat.type} · #{cat.displayOrder} · {cat.publicOrderEnabled ? 'QR On' : 'QR Hidden'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    aria-label={`Edit ${cat.name}`}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                    onClick={() => setEditingCategory(cat)}
+                    type="button"
+                  >
+                    <Edit3 size={15} />
+                  </button>
+                  <button
+                    aria-label={`Delete ${cat.name}`}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-rose-400"
+                    onClick={() => handleDeleteCategory(cat)}
+                    type="button"
+                  >
+                    <Trash2 size={15} />
                   </button>
                 </div>
-              ))}
-            </div>
-          </section>
+              </div>
+            ))}
+          </div>
+        </section>
 
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h2 className="mb-3 flex items-center gap-2 text-base font-semibold text-slate-900">
-              <Plus size={17} /> Add Product
-            </h2>
-            <form className="grid gap-3 sm:grid-cols-3" onSubmit={handleAddProduct}>
+        {/* Add / Edit Product */}
+        <section className="rounded-2xl border border-slate-800 bg-[#131820] p-6">
+          <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-white">
+            <Plus size={18} className="text-emerald-400" />
+            {editingProductId ? 'Edit Product' : 'Add Product'}
+          </h2>
+          <form className="grid gap-3 sm:grid-cols-2" onSubmit={handleSaveProduct}>
+            <label className="block">
+              <span className="mb-1 block text-xs text-slate-400">Category</span>
               <select
-                className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm"
-                onChange={(e) => setForm((p) => ({ ...p, categoryId: e.target.value }))}
-                value={form.categoryId}
+                className="w-full rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+                onChange={(e) => setProductForm((p) => ({ ...p, categoryId: e.target.value }))}
+                required
+                value={productForm.categoryId}
               >
                 {categories.map((cat) => (
                   <option key={cat.id} value={cat.id}>{cat.name}</option>
                 ))}
               </select>
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs text-slate-400">Product Name</span>
               <input
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-                placeholder="Product name"
+                className="w-full rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+                onChange={(e) => setProductForm((p) => ({ ...p, name: e.target.value }))}
+                placeholder="e.g. Cold Coffee"
                 required
-                value={form.name}
+                value={productForm.name}
               />
-              <input
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                onChange={(e) => setForm((p) => ({ ...p, sku: e.target.value }))}
-                placeholder="SKU (optional)"
-                value={form.sku}
-              />
-              <input
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                min="1"
-                onChange={(e) => setForm((p) => ({ ...p, price: e.target.value }))}
-                placeholder="Price (₹)"
-                required
-                step="0.5"
-                type="number"
-                value={form.price}
-              />
-              <input
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm"
-                min="0"
-                onChange={(e) => setForm((p) => ({ ...p, stockQuantity: e.target.value }))}
-                placeholder="Initial stock"
-                required
-                type="number"
-                value={form.stockQuantity}
-              />
-              <div className="flex items-center justify-between gap-2">
-                <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
-                  <input
-                    checked={form.publicOrderEnabled}
-                    onChange={(e) => setForm((p) => ({ ...p, publicOrderEnabled: e.target.checked }))}
-                    type="checkbox"
-                  />
-                  QR Menu
-                </label>
-                <button className="rounded-xl bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700" type="submit">
-                  Save
-                </button>
-              </div>
-            </form>
-          </section>
-        </div>
-      )}
+            </label>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-slate-900">
-          <Package size={18} className="text-amber-600" />
-          Products ({products.length})
+            <label className="block">
+              <span className="mb-1 block text-xs text-slate-400">Selling Price (₹)</span>
+              <input
+                className="w-full rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+                min="0.01"
+                onChange={(e) => setProductForm((p) => ({ ...p, price: e.target.value }))}
+                required
+                step="0.01"
+                type="number"
+                value={productForm.price}
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs text-slate-400">Cost Price (₹ optional)</span>
+              <input
+                className="w-full rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+                min="0"
+                onChange={(e) => setProductForm((p) => ({ ...p, costPrice: e.target.value }))}
+                step="0.01"
+                type="number"
+                value={productForm.costPrice}
+              />
+            </label>
+
+            <label className="block">
+              <span className="mb-1 block text-xs text-slate-400">Stock Quantity</span>
+              <input
+                className="w-full rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+                min="0"
+                onChange={(e) => setProductForm((p) => ({ ...p, stockQuantity: e.target.value }))}
+                type="number"
+                value={productForm.stockQuantity}
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-xs text-slate-400">Low Stock Alert Threshold</span>
+              <input
+                className="w-full rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+                min="0"
+                onChange={(e) => setProductForm((p) => ({ ...p, lowStockThreshold: e.target.value }))}
+                type="number"
+                value={productForm.lowStockThreshold}
+              />
+            </label>
+
+            <label className="block sm:col-span-2">
+              <span className="mb-1 block text-xs text-slate-400">Optional Image URL</span>
+              <div className="flex gap-2">
+                <input
+                  className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+                  onChange={(e) => setProductForm((p) => ({ ...p, imageUrl: e.target.value }))}
+                  placeholder="https://example.com/item.jpg"
+                  type="url"
+                  value={productForm.imageUrl}
+                />
+                {productForm.imageUrl && (
+                  <button
+                    className="rounded-xl border border-slate-700 px-3 py-2 text-xs text-slate-300"
+                    onClick={() => setProductForm((p) => ({ ...p, imageUrl: '' }))}
+                    type="button"
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+              {productForm.imageUrl && (
+                <img alt="Preview" className="mt-2 h-20 w-28 rounded-lg border border-slate-700 object-cover" src={productForm.imageUrl} />
+              )}
+            </label>
+
+            <label className="block sm:col-span-2">
+              <span className="mb-1 block text-xs text-slate-400">Description (optional)</span>
+              <input
+                className="w-full rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+                onChange={(e) => setProductForm((p) => ({ ...p, description: e.target.value }))}
+                placeholder="Short menu description"
+                value={productForm.description}
+              />
+            </label>
+
+            <div className="flex flex-wrap items-center gap-4 pt-1 sm:col-span-2">
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-300">
+                <input
+                  checked={productForm.publicOrderEnabled}
+                  onChange={(e) => setProductForm((p) => ({ ...p, publicOrderEnabled: e.target.checked }))}
+                  type="checkbox"
+                />
+                Show on QR Menu
+              </label>
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-300">
+                <input
+                  checked={productForm.counterOrderEnabled}
+                  onChange={(e) => setProductForm((p) => ({ ...p, counterOrderEnabled: e.target.checked }))}
+                  type="checkbox"
+                />
+                Show on Counter POS
+              </label>
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-300">
+                <input
+                  checked={productForm.stockTracked}
+                  onChange={(e) => setProductForm((p) => ({ ...p, stockTracked: e.target.checked }))}
+                  type="checkbox"
+                />
+                Track Stock
+              </label>
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-300">
+                <input
+                  checked={productForm.isActive}
+                  onChange={(e) => setProductForm((p) => ({ ...p, isActive: e.target.checked }))}
+                  type="checkbox"
+                />
+                Active
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 sm:col-span-2">
+              {editingProductId && (
+                <button
+                  className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm text-slate-300"
+                  onClick={() => {
+                    setEditingProductId(null)
+                    setProductForm({ ...EMPTY_PRODUCT, categoryId: categories[0]?.id || '' })
+                  }}
+                  type="button"
+                >
+                  Cancel Edit
+                </button>
+              )}
+              <button className="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400" type="submit">
+                {editingProductId ? 'Save Changes' : 'Create Product'}
+              </button>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      {/* Product Table */}
+      <section className="rounded-2xl border border-slate-800 bg-[#131820] p-6">
+        <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-white">
+          <Package size={18} className="text-emerald-400" />
+          All Products ({products.length})
         </h2>
         {loading ? (
-          <p className="text-sm text-slate-500">Loading catalog…</p>
+          <p className="text-sm text-slate-400">Loading catalog…</p>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
+            <table className="w-full min-w-[780px] text-left text-sm">
+              <thead className="border-b border-slate-800 text-xs uppercase text-slate-400">
                 <tr>
-                  <th className="py-2 pr-4">Item</th>
-                  <th className="py-2 pr-4">Category</th>
-                  <th className="py-2 pr-4">Price</th>
-                  <th className="py-2 pr-4">Stock</th>
-                  <th className="py-2">QR Menu</th>
+                  <th className="py-3 pr-4">Item</th>
+                  <th className="py-3 pr-4">Category</th>
+                  <th className="py-3 pr-4 text-right">Price</th>
+                  <th className="py-3 pr-4 text-right">Stock</th>
+                  <th className="py-3 pr-4">QR</th>
+                  <th className="py-3 pr-4">Counter</th>
+                  <th className="py-3 pr-4">Status</th>
+                  <th className="py-3 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
-                {products.map((product) => {
-                  const isLow = product.stockQuantity <= product.lowStockThreshold
-                  return (
-                    <tr key={product.id}>
-                      <td className="py-3 pr-4 font-medium text-slate-900">{product.name}</td>
-                      <td className="py-3 pr-4 text-slate-600">{product.category?.name}</td>
-                      <td className="py-3 pr-4 font-semibold text-slate-900">{formatCurrency(product.price)}</td>
-                      <td className="py-3 pr-4">
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                              isLow ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            {product.stockQuantity}
-                          </span>
-                          {isAdmin && (
-                            <>
-                              <button
-                                className="rounded border border-slate-200 px-2 py-0.5 text-xs hover:bg-slate-50"
-                                onClick={() => adjustStock(product, 5)}
-                                type="button"
-                              >
-                                +5
-                              </button>
-                              <button
-                                className="rounded border border-slate-200 px-2 py-0.5 text-xs hover:bg-slate-50"
-                                onClick={() => adjustStock(product, -1)}
-                                type="button"
-                              >
-                                -1
-                              </button>
-                            </>
-                          )}
+              <tbody className="divide-y divide-slate-800">
+                {products.map((product) => (
+                  <tr key={product.id}>
+                    <td className="py-3 pr-4">
+                      <div className="flex items-center gap-3">
+                        {product.imageUrl ? (
+                          <img alt={product.name} className="size-10 rounded-lg object-cover" src={product.imageUrl} />
+                        ) : (
+                          <div className="grid size-10 place-items-center rounded-lg bg-slate-800 text-slate-500">
+                            <Coffee size={16} />
+                          </div>
+                        )}
+                        <div>
+                          <p className="font-semibold text-white">{product.name}</p>
+                          {product.sku && <p className="text-xs text-slate-400">{product.sku}</p>}
                         </div>
-                      </td>
-                      <td className="py-3">
+                      </div>
+                    </td>
+                    <td className="py-3 pr-4 text-slate-300">{product.category?.name}</td>
+                    <td className="py-3 pr-4 text-right font-semibold text-white">{formatCurrency(product.price)}</td>
+                    <td className="py-3 pr-4 text-right text-slate-300">{product.stockTracked ? product.stockQuantity : 'Untracked'}</td>
+                    <td className="py-3 pr-4">
+                      <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${product.publicOrderEnabled ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-800 text-slate-400'}`}>
+                        {product.publicOrderEnabled ? 'Visible' : 'Hidden'}
+                      </span>
+                    </td>
+                    <td className="py-3 pr-4">
+                      <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${product.counterOrderEnabled ? 'bg-blue-500/15 text-blue-300' : 'bg-slate-800 text-slate-400'}`}>
+                        {product.counterOrderEnabled ? 'POS On' : 'POS Off'}
+                      </span>
+                    </td>
+                    <td className="py-3 pr-4">
+                      <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${product.isActive ? 'bg-emerald-500/15 text-emerald-300' : 'bg-rose-500/15 text-rose-300'}`}>
+                        {product.isActive ? 'Active' : 'Archived'}
+                      </span>
+                    </td>
+                    <td className="py-3 text-right">
+                      <div className="inline-flex gap-1.5">
                         <button
-                          className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                            product.publicOrderEnabled
-                              ? 'bg-emerald-50 text-emerald-700'
-                              : 'bg-slate-100 text-slate-500'
-                          }`}
-                          disabled={!isAdmin}
-                          onClick={() => isAdmin && togglePublicOrder(product)}
+                          className="rounded-lg border border-slate-700 px-2.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                          onClick={() => startEditProduct(product)}
                           type="button"
                         >
-                          {product.publicOrderEnabled ? 'Visible' : 'Hidden'}
+                          Edit
                         </button>
-                      </td>
-                    </tr>
-                  )
-                })}
+                        <button
+                          className="rounded-lg border border-rose-500/30 px-2.5 py-1 text-xs font-semibold text-rose-300 hover:bg-rose-500/10"
+                          onClick={() => handleDeleteOrArchiveProduct(product)}
+                          type="button"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>

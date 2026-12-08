@@ -22,6 +22,6 @@ export const patchOrderStatus = asyncHandler(async (req, res) => {
 })
 
 export const postAttachOrderToBill = asyncHandler(async (req, res) => {
-  const result = await attachOrderToBill(req.params.id, req.validatedBody.billId)
+  const result = await attachOrderToBill(req.params.id, req.validatedBody.billId, req.user.id)
   res.json(result)
 })

@@ -1,11 +1,23 @@
 import { z } from 'zod'
 
+export const createTabSchema = z.object({
+  tabName: z.string().trim().min(1).max(80),
+  tableId: z.string().min(1).optional().nullable(),
+  payers: z.array(z.string().trim().min(1).max(60)).optional().default([]),
+})
+
+export const updateTabSchema = z.object({
+  tabName: z.string().trim().min(1).max(80).optional(),
+  tableId: z.string().min(1).optional().nullable(),
+})
+
 export const addBillItemSchema = z.object({
   type: z.enum(['PRODUCT', 'ADJUSTMENT']).default('PRODUCT'),
   productId: z.string().min(1).optional(),
   description: z.string().trim().min(1).max(120).optional(),
   quantity: z.coerce.number().positive(),
   unitPrice: z.coerce.number().optional(),
+  billPayerId: z.string().min(1).optional().nullable(),
 })
 
 export const addBillItemsSchema = z.object({
@@ -13,6 +25,7 @@ export const addBillItemsSchema = z.object({
     productId: z.string().min(1),
     quantity: z.coerce.number().int().min(1).max(100),
   })).min(1).max(100),
+  billPayerId: z.string().min(1).optional().nullable(),
 })
 
 export const setBillPayersSchema = z.object({
@@ -28,7 +41,7 @@ export const assignBillItemPayersSchema = z.union([
 
 export const recordPaymentSchema = z.object({
   amount: z.coerce.number().positive(),
-  method: z.enum(['CASH', 'UPI']),
+  method: z.enum(['CASH', 'UPI', 'CREDIT_CARD']),
   billPayerId: z.string().min(1).optional().nullable(),
   reference: z.string().trim().max(80).optional().nullable(),
   idempotencyKey: z.string().trim().min(8).max(100),
@@ -36,4 +49,8 @@ export const recordPaymentSchema = z.object({
 
 export const reversePaymentSchema = z.object({
   reversalReason: z.string().trim().min(3).max(200),
+})
+
+export const closeTabSchema = z.object({
+  writeOffReason: z.string().trim().min(3).max(200).optional(),
 })

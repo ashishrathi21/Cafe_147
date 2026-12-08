@@ -11,11 +11,19 @@ export function formatCurrency(value) {
 export function formatDateTime(value) {
   if (!value) return '—'
   return new Date(value).toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
     day: '2-digit',
     month: 'short',
     hour: '2-digit',
     minute: '2-digit',
   })
+}
+
+export function formatDuration(ms) {
+  const totalMinutes = Math.max(0, Math.floor(ms / 60_000))
+  const hours = Math.floor(totalMinutes / 60)
+  const mins = totalMinutes % 60
+  return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`
 }
 
 export function formatElapsed(startedAt, nowMs = Date.now()) {
@@ -29,29 +37,33 @@ export function formatElapsed(startedAt, nowMs = Date.now()) {
   return `${mins}m ${String(secs).padStart(2, '0')}s`
 }
 
-export function formatDuration(startedAt, endedAt = Date.now()) {
-  const startMs = new Date(startedAt).getTime()
-  const endMs = new Date(endedAt).getTime()
-  if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return '—'
+export function estimateSessionCharge(session, nowMs = Date.now(), overtimeRoundingMinutes = 15) {
+  const elapsedMs = Math.max(0, nowMs - new Date(session.startedAt).getTime())
+  const elapsedMinutes = Math.ceil(elapsedMs / 60_000)
 
-  const totalSeconds = Math.floor(Math.max(0, endMs - startMs) / 1000)
-  const hours = Math.floor(totalSeconds / 3600)
-  const minutes = Math.floor((totalSeconds % 3600) / 60)
-  const seconds = totalSeconds % 60
-  if (hours > 0) return `${hours}h ${String(minutes).padStart(2, '0')}m`
-  return `${minutes}m ${String(seconds).padStart(2, '0')}s`
-}
-
-export function formatPricingSnapshot(session) {
-  if (session.pricingModeSnapshot === 'FIXED') {
-    return `Fixed · ${formatCurrency(session.fixedPriceSnapshot)} / session`
+  if (session.packageId || (session.pricingModeSnapshot === 'FIXED' && session.allottedMinutesSnapshot)) {
+    const base = Number(session.fixedPriceSnapshot || 0)
+    const maxPlayers = session.maxPlayersSnapshot ? Number(session.maxPlayersSnapshot) : null
+    const extraPlayerRate = Number(session.extraPlayerChargeSnapshot || 0)
+    const extraPlayers = extraPlayerRate > 0 && maxPlayers
+      ? Math.max(0, (session.players?.length || 0) - maxPlayers)
+      : 0
+    const extraPlayerFee = extraPlayers * extraPlayerRate
+    const allotted = Number(session.allottedMinutesSnapshot || 0)
+    const overtimeMinutes = allotted > 0 ? Math.max(0, elapsedMinutes - allotted) : 0
+    const otInterval = Number(session.overtimeIntervalSnapshot || overtimeRoundingMinutes || 15)
+    const otRate = Number(session.overtimeRateSnapshot || 0)
+    const otFee = overtimeMinutes > 0 && otRate > 0 ? Math.ceil(overtimeMinutes / otInterval) * otRate : 0
+    return Math.round((base + extraPlayerFee + otFee + Number(session.extraChargeTotal || 0)) * 100) / 100
   }
-  const interval = Number(session.billingIntervalMinutesSnapshot)
-  const intervalLabel = interval === 1 ? 'minute' : interval === 60 ? 'hour' : `${interval} min`
-  const minimum = session.minimumChargeSnapshot === null || session.minimumChargeSnapshot === undefined
-    ? ''
-    : ` · minimum ${formatCurrency(session.minimumChargeSnapshot)}`
-  return `Time based · ${formatCurrency(session.ratePerIntervalSnapshot)} / ${intervalLabel}${minimum}`
+
+  if (session.pricingModeSnapshot === 'FIXED') {
+    return Math.round((Number(session.fixedPriceSnapshot || 0) + Number(session.extraChargeTotal || 0)) * 100) / 100
+  }
+  const interval = Number(session.billingIntervalMinutesSnapshot || 1)
+  const rate = Number(session.ratePerIntervalSnapshot || 0)
+  const intervals = Math.ceil(elapsedMs / (interval * 60_000))
+  return Math.max(rate * intervals, Number(session.minimumChargeSnapshot || 0))
 }
 
 export function newIdempotencyKey() {
@@ -67,19 +79,28 @@ export function statusBadgeClass(status) {
     case 'PAID':
     case 'COMPLETED':
     case 'SUCCEEDED':
-      return 'bg-emerald-50 text-emerald-700 border-emerald-200'
+    case 'CLOSED':
+      return 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
     case 'PARTIALLY_PAID':
     case 'PREPARING':
     case 'READY':
-      return 'bg-amber-50 text-amber-800 border-amber-200'
+    case 'REOPENED':
+      return 'border-amber-500/30 bg-amber-500/15 text-amber-300'
     case 'PENDING':
     case 'UNPAID':
-      return 'bg-sky-50 text-sky-700 border-sky-200'
+      return 'border-sky-500/30 bg-sky-500/15 text-sky-300'
     case 'CANCELLED':
     case 'VOID':
     case 'REVERSED':
-      return 'bg-rose-50 text-rose-700 border-rose-200'
+      return 'border-rose-500/30 bg-rose-500/15 text-rose-300'
     default:
-      return 'bg-slate-100 text-slate-700 border-slate-200'
+      return 'border-slate-600 bg-slate-800 text-slate-300'
   }
+}
+
+export function methodBadgeClass(method) {
+  if (method === 'UPI') return 'border-blue-500/30 bg-blue-500/15 text-blue-300'
+  if (method === 'CREDIT_CARD') return 'border-violet-500/30 bg-violet-500/15 text-violet-300'
+  if (method === 'CASH') return 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+  return 'border-amber-500/30 bg-amber-500/15 text-amber-300'
 }

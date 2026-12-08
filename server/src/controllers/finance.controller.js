@@ -6,18 +6,25 @@ import {
   listDayClosings,
   listExpenseCategories,
   listExpenses,
+  reopenDayClosing,
   updateExpense,
+  updateExpenseCategory,
 } from '../services/finance.service.js'
 import { asyncHandler } from '../utils/money.js'
 
-export const getExpenseCategories = asyncHandler(async (req, res) => {
+export const getExpenseCategories = asyncHandler(async (_req, res) => {
   const categories = await listExpenseCategories()
   res.json({ categories })
 })
 
 export const postExpenseCategory = asyncHandler(async (req, res) => {
-  const category = await createExpenseCategory(req.validatedBody.name)
+  const category = await createExpenseCategory(req.validatedBody.name, req.user.id)
   res.status(201).json({ category })
+})
+
+export const patchExpenseCategory = asyncHandler(async (req, res) => {
+  const category = await updateExpenseCategory(req.params.id, req.validatedBody, req.user.id)
+  res.json({ category })
 })
 
 export const getExpenses = asyncHandler(async (req, res) => {
@@ -26,7 +33,7 @@ export const getExpenses = asyncHandler(async (req, res) => {
 })
 
 export const postExpense = asyncHandler(async (req, res) => {
-  const expense = await createExpense(req.validatedBody, req.user.id)
+  const expense = await createExpense(req.validatedBody, req.user)
   res.status(201).json({ expense })
 })
 
@@ -40,7 +47,7 @@ export const getDaySummary = asyncHandler(async (req, res) => {
   res.json({ summary })
 })
 
-export const getDayClosings = asyncHandler(async (req, res) => {
+export const getDayClosings = asyncHandler(async (_req, res) => {
   const closings = await listDayClosings()
   res.json({ closings })
 })
@@ -48,4 +55,9 @@ export const getDayClosings = asyncHandler(async (req, res) => {
 export const postDayClosing = asyncHandler(async (req, res) => {
   const closing = await createDayClosing(req.validatedBody, req.user.id)
   res.status(201).json({ closing })
+})
+
+export const postReopenDayClosing = asyncHandler(async (req, res) => {
+  const closing = await reopenDayClosing(req.params.id, req.validatedBody, req.user.id)
+  res.json({ closing })
 })

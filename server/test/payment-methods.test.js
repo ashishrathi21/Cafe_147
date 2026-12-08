@@ -3,23 +3,23 @@ import test from 'node:test'
 import { recordPaymentSchema } from '../src/validators/bills.validators.js'
 import { createExpenseSchema } from '../src/validators/finance.validators.js'
 
-test('new payment and expense validators accept cash and UPI but reject credit card', () => {
+test('payment and expense validators accept CASH, UPI, and CREDIT_CARD', () => {
   const payment = {
-    amount: 10,
+    amount: 100,
     method: 'CASH',
     idempotencyKey: 'cash-method-test',
   }
   const expense = {
     categoryId: 'utilities',
-    amount: 10,
+    amount: 100,
     description: 'test expense',
     method: 'UPI',
   }
 
-  assert.equal(recordPaymentSchema.safeParse(payment).success, true)
-  assert.equal(recordPaymentSchema.safeParse({ ...payment, method: 'UPI' }).success, true)
-  assert.equal(recordPaymentSchema.safeParse({ ...payment, method: 'CREDIT_CARD' }).success, false)
-  assert.equal(createExpenseSchema.safeParse(expense).success, true)
-  assert.equal(createExpenseSchema.safeParse({ ...expense, method: 'CASH' }).success, true)
-  assert.equal(createExpenseSchema.safeParse({ ...expense, method: 'CREDIT_CARD' }).success, false)
+  for (const method of ['CASH', 'UPI', 'CREDIT_CARD']) {
+    assert.equal(recordPaymentSchema.safeParse({ ...payment, method }).success, true)
+    assert.equal(createExpenseSchema.safeParse({ ...expense, method }).success, true)
+  }
+  assert.equal(recordPaymentSchema.safeParse({ ...payment, method: 'CRYPTO' }).success, false)
+  assert.equal(createExpenseSchema.safeParse({ ...expense, method: 'BARTER' }).success, false)
 })

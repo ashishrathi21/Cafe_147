@@ -1,4 +1,5 @@
 import { generateReport, getLedgerData } from '../services/reports.service.js'
+import { listAuditLogs } from '../services/audit.service.js'
 import { asyncHandler } from '../utils/money.js'
 
 export const downloadReport = asyncHandler(async (req, res) => {
@@ -19,6 +20,15 @@ export const getLedger = asyncHandler(async (req, res) => {
     period: req.query.period,
     from: req.query.from,
     to: req.query.to,
+    method: req.query.method,
+    status: req.query.status,
+    tableId: req.query.tableId,
+    search: req.query.search,
   })
   res.json({ ledger })
+})
+
+export const getAuditLogs = asyncHandler(async (req, res) => {
+  const logs = await listAuditLogs({ entityType: req.query.entityType })
+  res.json({ logs })
 })

@@ -7,6 +7,6 @@ export const getSettings = asyncHandler(async (_req, res) => {
 })
 
 export const putSettings = asyncHandler(async (req, res) => {
-  const settings = await updateBusinessSettings(req.validatedBody)
+  const settings = await updateBusinessSettings(req.validatedBody, req.user.id)
   res.json({ settings })
 })
