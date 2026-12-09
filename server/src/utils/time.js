@@ -53,6 +53,13 @@ export function getBusinessDate(date = new Date(), cutoffHour = 0) {
   return Number(parts.hour) < cutoffHour ? shiftDate(dateString, -1) : dateString
 }
 
+export function getNextIstMidnight(date = new Date()) {
+  const parts = Object.fromEntries(dateFormatter.formatToParts(new Date(date))
+    .map(({ type, value }) => [type, value]))
+  return new Date(Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day) + 1)
+    - IST_OFFSET_MINUTES * 60_000)
+}
+
 export function getBusinessDayBounds(dateString, cutoffHour = 0) {
   assertCutoffHour(cutoffHour)
   const targetDate = dateString || getBusinessDate(new Date(), cutoffHour)

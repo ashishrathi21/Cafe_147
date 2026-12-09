@@ -1,9 +1,15 @@
-import { Ban, CheckCircle2, Download, Eye, FileText, Plus, Receipt, RotateCcw, Search, Split, UserPlus, Wallet, X } from 'lucide-react'
+import { Ban, CheckCircle2, Download, Eye, FileText, MessageCircle, Plus, Receipt, RotateCcw, Search, Split, UserPlus, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { api, getErrorMessage } from '../auth/api'
 import { formatCurrency, formatDateTime, methodBadgeClass, newIdempotencyKey, statusBadgeClass } from '../../lib/format'
+
+const PAYMENT_METHOD_LABELS = {
+  CASH: 'Cash',
+  UPI: 'UPI',
+  CREDIT_CARD: 'Credit Card',
+}
 
 function getItemTypeLabel(item) {
   if (item.type === 'GAMING') return 'Gaming'
@@ -29,6 +35,17 @@ function getBillBreakdown(bill) {
       .reduce((sum, item) => sum + Number(item.lineTotal), 0),
     discount: items.filter((item) => item.type === 'ADJUSTMENT' && Number(item.lineTotal) < 0)
       .reduce((sum, item) => sum + Number(item.lineTotal), 0),
+  }
+}
+
+function getPayerBalance(bill, payer) {
+  const paid = (bill.payments || [])
+    .filter((payment) => payment.status === 'SUCCEEDED' && payment.billPayerId === payer.id)
+    .reduce((sum, payment) => sum + Number(payment.amount), 0)
+  const allocated = Number(payer.allocated)
+  return {
+    paid,
+    outstanding: Math.max(0, Math.round((allocated - paid) * 100) / 100),
   }
 }
 
@@ -144,7 +161,7 @@ function buildInvoicePdf(doc, bill) {
       doc.setFont('helvetica', 'normal')
       doc.setFontSize(8)
       doc.setTextColor(15, 23, 42)
-      doc.text(`${payment.method} - ${payment.billPayer?.name || 'Customer'} - ${formatDateTime(payment.createdAt)}`, margin, y)
+      doc.text(`${PAYMENT_METHOD_LABELS[payment.method] || payment.method} - ${payment.billPayer?.name || 'Customer'} - ${formatDateTime(payment.createdAt)}`, margin, y)
       doc.text(`INR ${Number(payment.amount).toFixed(2)}`, pageWidth - margin, y, { align: 'right' })
       y += 5
     })
@@ -164,8 +181,7 @@ export default function BillsPage() {
   const addProductIdRef = useRef('')
   const [statusFilter, setStatusFilter] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
-  const [billPreviewOpen, setBillPreviewOpen] = useState(false)
-  const [managementOpen, setManagementOpen] = useState(false)
+  const [billDetailsOpen, setBillDetailsOpen] = useState(false)
   const [downloadingBillId, setDownloadingBillId] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -183,11 +199,13 @@ export default function BillsPage() {
   const [splitEditorItem, setSplitEditorItem] = useState(null)
   const [splitPayerIds, setSplitPayerIds] = useState([])
 
-  const [payModalOpen, setPayModalOpen] = useState(false)
-  const [payModalPayer, setPayModalPayer] = useState(null)
+  const [payPayerId, setPayPayerId] = useState('')
   const [payAmount, setPayAmount] = useState('')
   const [payMethod, setPayMethod] = useState('CASH')
   const [payRef, setPayRef] = useState('')
+  const [paymentSubmitting, setPaymentSubmitting] = useState(false)
+  const paymentInProgressRef = useRef(false)
+  const paymentIdempotencyKeyRef = useRef(newIdempotencyKey())
 
   const [writeOffReason, setWriteOffReason] = useState('')
   const [closeModalOpen, setCloseModalOpen] = useState(false)
@@ -228,12 +246,15 @@ export default function BillsPage() {
   const payers = selectedBill?.payers || []
   const payments = selectedBill?.payments || []
   const remaining = selectedBill ? Math.max(0, Number(selectedBill.total) - Number(selectedBill.amountPaid)) : 0
+  const selectedPaymentPayer = payers.find((payer) => payer.id === payPayerId)
+  const paymentLimit = selectedPaymentPayer
+    ? getPayerBalance(selectedBill, selectedPaymentPayer).outstanding
+    : remaining
   const unassignedCount = items.filter((item) => !item.billPayerId && (item.payerShares || []).length === 0).length
   const activeTabSessions = [
     ...(selectedBill?.gamingSession ? [selectedBill.gamingSession] : []),
     ...(selectedBill?.sessions || []),
   ].filter((s) => s.status === 'ACTIVE')
-  const selectedBillBreakdown = selectedBill ? getBillBreakdown(selectedBill) : null
   const filteredBills = bills.filter((bill) => {
     const query = searchQuery.trim().toLowerCase()
     if (!query) return true
@@ -311,33 +332,45 @@ export default function BillsPage() {
     }
   }
 
-  function openPaymentModal(payer, payerRemaining) {
-    setPayModalPayer(payer)
-    setPayAmount(payer ? payerRemaining.toFixed(2) : remaining.toFixed(2))
+  function selectPaymentPayer(payerId, payerRemaining) {
+    setPayPayerId(payerId)
+    setPayAmount(payerRemaining.toFixed(2))
     setPayMethod('CASH')
     setPayRef('')
-    setPayModalOpen(true)
+    paymentIdempotencyKeyRef.current = newIdempotencyKey()
   }
 
   async function handleCollectPayment(event) {
     event.preventDefault()
-    if (!selectedBill) return
+    if (!selectedBill || paymentInProgressRef.current) return
+    paymentInProgressRef.current = true
+    setPaymentSubmitting(true)
     setError('')
     setNotice('')
     try {
       const { data } = await api.post(`/bills/${selectedBill.id}/payments`, {
         amount: Number(payAmount),
         method: payMethod,
-        billPayerId: payModalPayer?.id || null,
+        billPayerId: payPayerId || null,
         reference: payRef.trim() || null,
-        idempotencyKey: newIdempotencyKey(),
+        idempotencyKey: paymentIdempotencyKeyRef.current,
       })
-      setPayModalOpen(false)
-      setPayModalPayer(null)
-      setNotice(`Collected ${formatCurrency(payAmount)} via ${payMethod} on ${data.bill.billNumber}.`)
+      setBills((currentBills) => currentBills.map((bill) => (
+        bill.id === data.bill.id ? data.bill : bill
+      )))
+      setNotice(`Collected ${formatCurrency(payAmount)} via ${PAYMENT_METHOD_LABELS[payMethod]} on ${data.bill.billNumber}.`)
+      paymentIdempotencyKeyRef.current = newIdempotencyKey()
+      const selectedPayer = data.bill.payers.find((payer) => payer.id === payPayerId)
+      const nextAmount = selectedPayer
+        ? getPayerBalance(data.bill, selectedPayer).outstanding
+        : Math.max(0, Number(data.bill.total) - Number(data.bill.amountPaid))
+      setPayAmount(nextAmount.toFixed(2))
       await loadData(true)
     } catch (requestError) {
       setError(getErrorMessage(requestError))
+    } finally {
+      paymentInProgressRef.current = false
+      setPaymentSubmitting(false)
     }
   }
 
@@ -384,21 +417,37 @@ export default function BillsPage() {
     }
   }
 
-  function openBillPreview(bill) {
+  function openBillDetails(bill) {
     selectedIdRef.current = bill.id
     setSelectedId(bill.id)
-    setBillPreviewOpen(true)
+    setBillDetailsOpen(true)
+    const billRemaining = Math.max(0, Number(bill.total) - Number(bill.amountPaid))
+    const firstUnpaidPayer = (bill.payers || []).find((payer) => getPayerBalance(bill, payer).outstanding > 0)
+    setPayPayerId(firstUnpaidPayer?.id || '')
+    setPayAmount((firstUnpaidPayer
+      ? getPayerBalance(bill, firstUnpaidPayer).outstanding
+      : billRemaining).toFixed(2))
+    setPayMethod('CASH')
+    setPayRef('')
+    setWriteOffReason('')
+    paymentIdempotencyKeyRef.current = newIdempotencyKey()
+    setNotice('')
     setError('')
   }
 
-  function openBillManagement(bill) {
-    selectedIdRef.current = bill.id
-    setSelectedId(bill.id)
-    setManagementOpen(true)
-    setBillPreviewOpen(false)
-    window.setTimeout(() => {
-      document.getElementById('tab-management')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    }, 0)
+  function handleWhatsAppShare(bill) {
+    const message = [
+      `CAFE 147 invoice ${bill.billNumber}`,
+      `Customer: ${getBillCustomer(bill)}`,
+      ...(bill.items || []).map((item) => (
+        `${item.description} × ${Number(item.quantity)}: ${formatCurrency(item.lineTotal)}`
+      )),
+      `Status: ${bill.status.replace('_', ' ')}`,
+      `Total: ${formatCurrency(bill.total)}`,
+      `Paid: ${formatCurrency(bill.amountPaid)}`,
+      `Outstanding: ${formatCurrency(Math.max(0, Number(bill.total) - Number(bill.amountPaid)))}`,
+    ].join('\n')
+    window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer')
   }
 
   async function handleDownloadBillPdf(bill) {
@@ -498,7 +547,7 @@ export default function BillsPage() {
                           <button
                             aria-label={`View bill ${bill.billNumber}`}
                             className="grid size-8 place-items-center rounded-lg border border-slate-700 bg-[#1a2533] text-cyan-300 hover:border-cyan-500/50 hover:bg-cyan-500/10"
-                            onClick={() => openBillPreview(bill)}
+                            onClick={() => openBillDetails(bill)}
                             title="View bill"
                             type="button"
                           >
@@ -528,25 +577,60 @@ export default function BillsPage() {
         )}
       </section>
 
-      {managementOpen && selectedBill && (
-      <div className="space-y-3" id="tab-management">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-sm font-bold text-white">Tab details · {selectedBill.billNumber}</h2>
-          <button className="text-xs font-semibold text-slate-400 hover:text-white" onClick={() => setManagementOpen(false)} type="button">Hide management</button>
-        </div>
-        <section className="rounded-2xl border border-slate-800 bg-[#131820] p-6">
-          {!selectedBill ? (
-            <div className="grid h-72 place-items-center text-sm text-slate-400">Select a tab or create a new group tab.</div>
-          ) : (
+      {billDetailsOpen && selectedBill && (
+      <div className="fixed inset-0 z-50 overflow-y-auto bg-black/80 p-2 sm:p-5">
+        <section
+          aria-labelledby="bill-details-title"
+          aria-modal="true"
+          className="mx-auto my-2 w-full max-w-7xl rounded-2xl border border-slate-700 bg-[#131820] p-4 shadow-2xl sm:my-5 sm:p-6"
+          role="dialog"
+        >
+          <header className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+            <div className="min-w-0">
+              <p className="text-xs font-bold uppercase tracking-wider text-emerald-400">Cafe 147 · Invoice &amp; Billing</p>
+              <h2 className="mt-1 truncate text-lg font-bold text-white" id="bill-details-title">
+                Bill Details · {selectedBill.billNumber}
+              </h2>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50"
+                disabled={downloadingBillId === selectedBill.id}
+                onClick={() => handleDownloadBillPdf(selectedBill)}
+                type="button"
+              >
+                <Download size={14} /> Download Invoice
+              </button>
+              <button
+                className="inline-flex items-center gap-2 rounded-lg border border-green-500/40 px-3 py-2 text-xs font-semibold text-green-300 hover:bg-green-500/10"
+                onClick={() => handleWhatsAppShare(selectedBill)}
+                type="button"
+              >
+                <MessageCircle size={14} /> WhatsApp Share
+              </button>
+              <button
+                aria-label="Close bill details"
+                className="rounded-lg border border-slate-700 p-2 text-slate-400 hover:bg-slate-800 hover:text-white"
+                onClick={() => setBillDetailsOpen(false)}
+                type="button"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          </header>
+          {error && <p role="alert" className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{error}</p>}
+          {notice && <p role="status" className="mb-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">{notice}</p>}
+          <section className="rounded-2xl border border-slate-800 bg-[#131820] p-4 sm:p-6">
             <div className="space-y-6">
               {/* Tab Header */}
+              <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400">Bill Summary</h3>
               <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-800 pb-5">
                 <div>
                   <div className="flex flex-wrap items-center gap-2.5">
                     <Receipt size={20} className="text-emerald-400" />
                     <h2 className="text-xl font-bold text-white">{selectedBill.tabName || selectedBill.billNumber}</h2>
                     <span className={`rounded-full border px-3 py-0.5 text-xs font-semibold ${statusBadgeClass(selectedBill.status)}`}>
-                      {selectedBill.status}
+                      Payment Status: {selectedBill.status.replace('_', ' ')}
                     </span>
                     {selectedBill.closedAt && (
                       <span className="rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-0.5 text-xs font-semibold text-emerald-300">
@@ -555,8 +639,9 @@ export default function BillsPage() {
                     )}
                   </div>
                   <p className="mt-1.5 text-sm text-slate-400">
-                    Tab: <strong className="text-slate-200">{selectedBill.billNumber}</strong>
-                    {selectedBill.table ? ` · ${selectedBill.table.name}` : ''} · Created {formatDateTime(selectedBill.createdAt)}
+                    Customer: <strong className="text-slate-200">{getBillCustomer(selectedBill)}</strong>
+                    {' · '}Bill ID: <strong className="text-slate-200">{selectedBill.billNumber}</strong>
+                    {' · '}Created {formatDateTime(selectedBill.createdAt)}
                   </p>
                   {activeTabSessions.length > 0 && (
                     <p className="mt-2 inline-flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs font-semibold text-amber-300">
@@ -594,18 +679,15 @@ export default function BillsPage() {
                   >
                     <Plus size={16} /> Add Item
                   </button>
-                  {remaining > 0 && payers.length === 0 && (
-                    <button
-                      className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2.5 text-sm font-semibold text-emerald-300"
-                      onClick={() => openPaymentModal(null, remaining)}
-                      type="button"
-                    >
-                      <Wallet size={16} /> Collect Payment
-                    </button>
-                  )}
                   <button
-                    className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-[#0b0f15] px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"
+                    className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-[#0b0f15] px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+                    disabled={
+                      (remaining > 0.01 && user?.role !== 'ADMIN')
+                      || activeTabSessions.length > 0
+                      || unassignedCount > 0
+                    }
                     onClick={() => setCloseModalOpen(true)}
+                    title={remaining > 0.01 && user?.role !== 'ADMIN' ? 'An administrator must authorize a write-off before closing with an outstanding balance.' : undefined}
                     type="button"
                   >
                     <CheckCircle2 size={16} className="text-emerald-400" /> Close Tab
@@ -625,7 +707,7 @@ export default function BillsPage() {
               {/* Items Table */}
               <div>
                 <div className="mb-3 flex items-center justify-between">
-                  <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400">Tab Items ({items.length})</h3>
+                  <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400">Bill Items ({items.length})</h3>
                   {unassignedCount > 0 && (
                     <span className="rounded-full bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-300">
                       {unassignedCount} item(s) need payer assignment
@@ -633,20 +715,21 @@ export default function BillsPage() {
                   )}
                 </div>
                 <div className="overflow-x-auto rounded-xl border border-slate-800">
-                  <table className="w-full min-w-[600px] text-left text-sm">
+                  <table className="w-full min-w-[760px] text-left text-sm">
                     <thead className="border-b border-slate-800 bg-[#0b0f15] text-xs uppercase text-slate-400">
                       <tr>
                         <th className="px-4 py-3">Item</th>
                         <th className="px-4 py-3">Type</th>
                         <th className="px-4 py-3 text-right">Qty</th>
-                        <th className="px-4 py-3 text-right">Amount</th>
+                        <th className="px-4 py-3 text-right">Unit Price</th>
+                        <th className="px-4 py-3 text-right">Total</th>
                         <th className="px-4 py-3">Payer</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800">
                       {items.length === 0 ? (
                         <tr>
-                          <td className="px-4 py-6 text-center text-slate-400" colSpan="5">
+                          <td className="px-4 py-6 text-center text-slate-400" colSpan="6">
                             No items on this tab yet. Add gaming sessions, QR orders, or counter items.
                           </td>
                         </tr>
@@ -664,6 +747,7 @@ export default function BillsPage() {
                               </span>
                             </td>
                             <td className="px-4 py-3 text-right text-slate-300">{Number(item.quantity)}</td>
+                            <td className="px-4 py-3 text-right text-slate-300">{formatCurrency(item.unitPrice)}</td>
                             <td className="px-4 py-3 text-right font-semibold text-white">{formatCurrency(item.lineTotal)}</td>
                             <td className="px-4 py-3">
                               <div className="flex items-center gap-2">
@@ -715,7 +799,7 @@ export default function BillsPage() {
               {/* Payers Section */}
               <div className="border-t border-slate-800 pt-5">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-                  <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400">Payers &amp; Split Balances</h3>
+                  <h3 className="text-sm font-semibold uppercase tracking-wider text-slate-400">Payer Assignment &amp; Balances</h3>
                   {selectedBill.status !== 'VOID' && !selectedBill.closedAt && (
                     <form className="flex gap-2" onSubmit={handleAddPayers}>
                       <input
@@ -742,10 +826,7 @@ export default function BillsPage() {
                   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                     {payers.map((payer) => {
                       const owed = Number(payer.allocated)
-                      const paid = payments
-                        .filter((p) => p.status === 'SUCCEEDED' && p.billPayerId === payer.id)
-                        .reduce((sum, p) => sum + Number(p.amount), 0)
-                      const payerRemaining = Math.max(0, Math.round((owed - paid) * 100) / 100)
+                      const { paid, outstanding: payerRemaining } = getPayerBalance(selectedBill, payer)
 
                       return (
                         <div key={payer.id} className="flex flex-col justify-between rounded-xl border border-slate-800 bg-[#0b0f15] p-4">
@@ -761,11 +842,12 @@ export default function BillsPage() {
                           </div>
                           {payerRemaining > 0 && selectedBill.status !== 'VOID' && !selectedBill.closedAt && (
                             <button
-                              className="mt-3 w-full rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
-                              onClick={() => openPaymentModal(payer, payerRemaining)}
+                              className="mt-3 w-full rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25"
+                              onClick={() => selectPaymentPayer(payer.id, payerRemaining)}
+                              disabled={paymentSubmitting}
                               type="button"
                             >
-                              Collect {formatCurrency(payerRemaining)}
+                              Select for payment
                             </button>
                           )}
                         </div>
@@ -774,6 +856,99 @@ export default function BillsPage() {
                   </div>
                 )}
               </div>
+
+              {remaining > 0 && selectedBill.status !== 'VOID' && !selectedBill.closedAt && (
+                <div className="border-t border-slate-800 pt-5" id="bill-payment-form">
+                  <h3 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-400">Collect Payment</h3>
+                  <form className="grid gap-3 rounded-xl border border-slate-800 bg-[#0b0f15] p-4 sm:grid-cols-2 xl:grid-cols-5" onSubmit={handleCollectPayment}>
+                    {payers.length > 0 && (
+                      <label className="space-y-1 text-xs text-slate-400">
+                        <span>Payer</span>
+                        <select
+                          className="w-full rounded-lg border border-slate-700 bg-[#101722] px-3 py-2.5 text-sm text-white"
+                          onChange={(event) => {
+                            const payerId = event.target.value
+                            const payer = payers.find((entry) => entry.id === payerId)
+                            setPayPayerId(payerId)
+                            setPayAmount((payer
+                              ? getPayerBalance(selectedBill, payer).outstanding
+                              : remaining).toFixed(2))
+                            paymentIdempotencyKeyRef.current = newIdempotencyKey()
+                          }}
+                          required
+                          disabled={paymentSubmitting}
+                          value={payPayerId}
+                        >
+                          <option value="">Select payer</option>
+                          {payers.map((payer) => (
+                            <option key={payer.id} value={payer.id}>{payer.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    <label className="space-y-1 text-xs text-slate-400">
+                      <span>Amount</span>
+                      <input
+                        className="w-full rounded-lg border border-slate-700 bg-[#101722] px-3 py-2.5 text-sm text-white"
+                        max={paymentLimit}
+                        min="0.01"
+                        onChange={(event) => {
+                          setPayAmount(event.target.value)
+                          paymentIdempotencyKeyRef.current = newIdempotencyKey()
+                        }}
+                        disabled={paymentSubmitting}
+                        required
+                        step="0.01"
+                        type="number"
+                        value={payAmount}
+                      />
+                    </label>
+                    <label className="space-y-1 text-xs text-slate-400">
+                      <span>Payment Method</span>
+                      <select
+                        className="w-full rounded-lg border border-slate-700 bg-[#101722] px-3 py-2.5 text-sm text-white"
+                        onChange={(event) => {
+                          setPayMethod(event.target.value)
+                          paymentIdempotencyKeyRef.current = newIdempotencyKey()
+                        }}
+                        disabled={paymentSubmitting}
+                        value={payMethod}
+                      >
+                        <option value="CASH">Cash</option>
+                        <option value="UPI">UPI</option>
+                        <option value="CREDIT_CARD">Credit Card</option>
+                      </select>
+                    </label>
+                    <label className="space-y-1 text-xs text-slate-400">
+                      <span>Reference (optional)</span>
+                      <input
+                        className="w-full rounded-lg border border-slate-700 bg-[#101722] px-3 py-2.5 text-sm text-white"
+                        onChange={(event) => {
+                          setPayRef(event.target.value)
+                          paymentIdempotencyKeyRef.current = newIdempotencyKey()
+                        }}
+                        disabled={paymentSubmitting}
+                        placeholder="Transaction / reference number"
+                        value={payRef}
+                      />
+                    </label>
+                    <div className="flex items-end">
+                      <button
+                        className="w-full rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                        disabled={paymentSubmitting || !payAmount || Number(payAmount) <= 0 || Number(payAmount) > paymentLimit || (payers.length > 0 && !payPayerId)}
+                        type="submit"
+                      >
+                        {paymentSubmitting ? 'Collecting…' : 'Collect Payment'}
+                      </button>
+                    </div>
+                  </form>
+                  {unassignedCount > 0 && (
+                    <p className="mt-2 text-xs text-amber-300">
+                      Assign all items to payers before collecting the final payment.
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Payment History */}
               <div className="border-t border-slate-800 pt-5">
@@ -788,7 +963,7 @@ export default function BillsPage() {
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="font-bold text-white">{formatCurrency(payment.amount)}</span>
                             <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${methodBadgeClass(payment.method)}`}>
-                              {payment.method}
+                              {PAYMENT_METHOD_LABELS[payment.method] || payment.method}
                             </span>
                             {payment.billPayer && <span className="text-slate-300">by {payment.billPayer.name}</span>}
                             {payment.reference && <span className="text-xs text-slate-400">Ref: {payment.reference}</span>}
@@ -820,55 +995,9 @@ export default function BillsPage() {
                 )}
               </div>
             </div>
-          )}
+          </section>
         </section>
       </div>
-      )}
-
-      {billPreviewOpen && selectedBill && selectedBillBreakdown && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-2 sm:p-4">
-          <section aria-labelledby="bill-preview-title" aria-modal="true" className="w-full max-w-2xl rounded-xl border border-slate-700 bg-[#131820] p-3 shadow-2xl sm:p-4" role="dialog">
-            <header className="flex items-start justify-between gap-3 border-b border-slate-800 pb-3">
-              <div className="min-w-0">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">Cafe 147 · Invoice</p>
-                <h2 className="mt-1 truncate text-base font-extrabold text-white" id="bill-preview-title">{selectedBill.billNumber}</h2>
-                <p className="mt-0.5 truncate text-xs text-slate-400">{getBillCustomer(selectedBill)} · {formatDateTime(selectedBill.createdAt)}</p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${statusBadgeClass(selectedBill.status)}`}>{selectedBill.status.replace('_', ' ')}</span>
-                <button aria-label="Close invoice preview" className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white" onClick={() => setBillPreviewOpen(false)} type="button"><X size={16} /></button>
-              </div>
-            </header>
-
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              {selectedBill.items.map((item) => (
-                <article className="min-w-0 rounded-lg border border-slate-800 bg-[#0b0f15] px-2.5 py-2" key={item.id}>
-                  <div className="flex items-start justify-between gap-2">
-                    <p className="truncate text-xs font-semibold text-slate-100">{item.description}</p>
-                    <span className="shrink-0 text-xs font-bold text-white">{formatCurrency(item.lineTotal)}</span>
-                  </div>
-                  <p className="mt-1 truncate text-[10px] text-slate-500">{getItemTypeLabel(item)} · {Number(item.quantity)} × {formatCurrency(item.unitPrice)}</p>
-                </article>
-              ))}
-              {!selectedBill.items.length && <p className="col-span-2 py-5 text-center text-xs text-slate-500">No items on this invoice.</p>}
-            </div>
-
-            <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 border-t border-slate-800 pt-3 text-xs">
-              <span className="text-slate-400">Gaming subtotal</span><span className="text-right text-slate-200">{formatCurrency(selectedBillBreakdown.gamingSubtotal)}</span>
-              <span className="text-slate-400">Food subtotal</span><span className="text-right text-slate-200">{formatCurrency(selectedBillBreakdown.foodSubtotal)}</span>
-              <span className="text-slate-400">Discount</span><span className={`text-right ${selectedBillBreakdown.discount < 0 ? 'text-emerald-400' : 'text-slate-500'}`}>{selectedBillBreakdown.discount < 0 ? formatCurrency(selectedBillBreakdown.discount) : '—'}</span>
-              <span className="border-t border-slate-800 pt-2 text-sm font-bold text-white">Grand total</span><span className="border-t border-slate-800 pt-2 text-right text-sm font-extrabold text-cyan-300">{formatCurrency(selectedBill.total)}</span>
-              <span className="text-slate-400">Paid</span><span className="text-right text-emerald-300">{formatCurrency(selectedBill.amountPaid)}</span>
-              <span className="font-semibold text-amber-300">Balance due</span><span className="text-right font-bold text-amber-300">{formatCurrency(Math.max(0, Number(selectedBill.total) - Number(selectedBill.amountPaid)))}</span>
-            </div>
-
-            <footer className="mt-3 flex flex-wrap justify-end gap-2 border-t border-slate-800 pt-3">
-              <button className="rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800" onClick={() => openBillManagement(selectedBill)} type="button">Tab details</button>
-              <button className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/10" onClick={() => handleDownloadBillPdf(selectedBill)} type="button"><Download size={14} /> Download PDF</button>
-              <button className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400" onClick={() => setBillPreviewOpen(false)} type="button">Close</button>
-            </footer>
-          </section>
-        </div>
       )}
 
       {/* Add Item Modal */}
@@ -980,56 +1109,6 @@ export default function BillsPage() {
         </div>
       )}
 
-      {/* Collect Payment Modal */}
-      {payModalOpen && (
-        <div className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-4">
-          <form className="w-full max-w-md space-y-4 rounded-2xl border border-slate-700 bg-[#131820] p-6" onSubmit={handleCollectPayment}>
-            <h3 className="text-lg font-bold text-white">
-              Collect Payment {payModalPayer?.name ? `· ${payModalPayer.name}` : ''}
-            </h3>
-            <input
-              className="w-full rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
-              min="0.01"
-              onChange={(e) => setPayAmount(e.target.value)}
-              required
-              step="0.01"
-              type="number"
-              value={payAmount}
-            />
-            <div className="grid grid-cols-3 gap-2">
-              {[
-                ['CASH', 'Cash'],
-                ['UPI', 'UPI'],
-                ['CREDIT_CARD', 'Card'],
-              ].map(([method, label]) => (
-                <button
-                  key={method}
-                  className={`rounded-xl border py-2.5 text-sm font-semibold ${
-                    payMethod === method
-                      ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
-                      : 'border-slate-700 bg-[#0b0f15] text-slate-300'
-                  }`}
-                  onClick={() => setPayMethod(method)}
-                  type="button"
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <input
-              className="w-full rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
-              onChange={(e) => setPayRef(e.target.value)}
-              placeholder="Transaction ref / note (optional)"
-              value={payRef}
-            />
-            <div className="flex justify-end gap-2">
-              <button className="rounded-xl border border-slate-700 px-4 py-2 text-sm text-slate-300" onClick={() => { setPayModalOpen(false); setPayModalPayer(null) }} type="button">Cancel</button>
-              <button className="rounded-xl bg-emerald-500 px-5 py-2 text-sm font-bold text-slate-950" type="submit">Confirm Payment</button>
-            </div>
-          </form>
-        </div>
-      )}
-
       {/* Close Tab Modal */}
       {closeModalOpen && selectedBill && (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/75 p-4">
@@ -1047,8 +1126,10 @@ export default function BillsPage() {
                 {user?.role === 'ADMIN' && (
                   <input
                     className="w-full rounded-lg border border-amber-500/40 bg-[#0b0f15] px-3 py-2 text-sm text-white"
+                    minLength={3}
                     onChange={(e) => setWriteOffReason(e.target.value)}
                     placeholder="Admin write-off reason (min 3 chars)"
+                    required
                     value={writeOffReason}
                   />
                 )}
@@ -1056,7 +1137,13 @@ export default function BillsPage() {
             )}
             <div className="flex justify-end gap-2">
               <button className="rounded-xl border border-slate-700 px-4 py-2 text-sm text-slate-300" onClick={() => setCloseModalOpen(false)} type="button">Cancel</button>
-              <button className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950" type="submit">Confirm Close Tab</button>
+              <button
+                className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={remaining > 0.01 && user?.role === 'ADMIN' && writeOffReason.trim().length < 3}
+                type="submit"
+              >
+                Confirm Close Tab
+              </button>
             </div>
           </form>
         </div>

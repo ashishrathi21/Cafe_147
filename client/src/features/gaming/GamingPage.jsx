@@ -1,5 +1,5 @@
 import { CalendarClock, Gamepad2, History, Minus, MoreHorizontal, Pencil, Plus, RefreshCw, Search, ShieldAlert, ShoppingBasket, Square, Trash2, Wrench, X, XCircle } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { memo, useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Toaster, toast } from 'sonner'
 import poolIcon from '../../assets/pool.png'
@@ -8,6 +8,7 @@ import snookerIcon from '../../assets/snooker.png'
 import { useAuth } from '../auth/AuthContext'
 import { api, getErrorMessage } from '../auth/api'
 import { estimateSessionCharge, formatCurrency, formatDateTime, newIdempotencyKey } from '../../lib/format'
+import { useVisibleNowMs } from '../../hooks/useVisibleNowMs'
 
 const RESPONSIBILITY_OPTIONS = [
   { value: 'GROUP', label: 'Group tab (assign items later)' },
@@ -48,6 +49,34 @@ function formatSessionClock(startedAt, nowMs) {
   return [hours, minutes, seconds].map((part) => String(part).padStart(2, '0')).join(':')
 }
 
+const SessionLiveValues = memo(function SessionLiveValues({ session, overtimeRoundingMinutes, foodAddonTotal }) {
+  const nowMs = useVisibleNowMs()
+  return (
+    <>
+      <div className="mt-2 flex items-center justify-between rounded-md bg-rose-500/10 px-2.5 py-2">
+        <span className="text-[10px] font-bold uppercase tracking-wide text-rose-300">◷ Time</span>
+        <span className="font-mono text-sm font-bold tracking-wide text-rose-200">
+          {formatSessionClock(session.startedAt, nowMs)}
+        </span>
+      </div>
+      <div className="mt-2 flex items-end justify-between gap-3">
+        <div>
+          <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Current charge</p>
+          <p className="mt-0.5 text-[10px] text-slate-500">{session.packageNameSnapshot || 'Standard Rate'}</p>
+        </div>
+        <div className="text-right">
+          <p className="text-lg font-bold text-emerald-300">
+            {formatCurrency(estimateSessionCharge(session, nowMs, overtimeRoundingMinutes))}
+          </p>
+          {foodAddonTotal > 0 && (
+            <p className="text-[10px] font-semibold text-amber-400">(Food: {formatCurrency(foodAddonTotal)})</p>
+          )}
+        </div>
+      </div>
+    </>
+  )
+})
+
 function getBillItemPayerSelection(item) {
   if ((item.payerShares || []).length > 1) return 'SPLIT'
   return item.billPayerId || ''
@@ -84,7 +113,6 @@ export default function GamingPage() {
   const [statusFilter, setStatusFilter] = useState('ALL')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [nowMs, setNowMs] = useState(0)
   const [submitting, setSubmitting] = useState(false)
 
   const [startModalOpen, setStartModalOpen] = useState(false)
@@ -153,11 +181,14 @@ export default function GamingPage() {
 
   useEffect(() => {
     Promise.resolve().then(loadData)
-    const timer = setInterval(() => setNowMs(Date.now()), 1000)
-    const refreshTimer = setInterval(loadData, 15000)
+    const refreshVisibleData = () => {
+      if (document.visibilityState === 'visible') loadData()
+    }
+    const refreshTimer = setInterval(refreshVisibleData, 30000)
+    document.addEventListener('visibilitychange', refreshVisibleData)
     return () => {
-      clearInterval(timer)
       clearInterval(refreshTimer)
+      document.removeEventListener('visibilitychange', refreshVisibleData)
     }
   }, [loadData])
 
@@ -726,20 +757,11 @@ export default function GamingPage() {
                         <span className="text-slate-400">Gamer:</span>
                         <span className="truncate text-right font-semibold text-white">{session.players.map((player) => player.displayName).join(', ')}</span>
                       </div>
-                      <div className="mt-2 flex items-center justify-between rounded-md bg-black/50 px-2.5 py-2">
-                        <span className="text-[10px] font-bold uppercase tracking-wide text-rose-300">◷ Time</span>
-                        <span className="font-mono text-sm font-bold tracking-wide text-rose-200">{formatSessionClock(session.startedAt, nowMs)}</span>
-                      </div>
-                      <div className="mt-2 flex items-end justify-between gap-3">
-                        <div>
-                          <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Current charge</p>
-                          <p className="mt-0.5 text-[10px] text-slate-500">{session.packageNameSnapshot || 'Standard Rate'}</p>
-                        </div>
-                        <div className="text-right">
-                          <p className="text-lg font-bold text-emerald-300">{formatCurrency(estimateSessionCharge(session, nowMs, settings.overtimeRoundingMinutes))}</p>
-                          {foodAddonTotal > 0 && <p className="text-[10px] font-semibold text-[#f5ab35]">(Food: {formatCurrency(foodAddonTotal)})</p>}
-                        </div>
-                      </div>
+                      <SessionLiveValues
+                        foodAddonTotal={foodAddonTotal}
+                        overtimeRoundingMinutes={settings.overtimeRoundingMinutes}
+                        session={session}
+                      />
                     </div>
                     <div className="mt-auto flex items-center gap-2 pt-3">
                       <button className="inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-slate-700 bg-[#151e2b] px-3 py-2 text-xs font-bold text-slate-100 hover:bg-slate-800" onClick={() => openFoodPicker(session)} type="button">

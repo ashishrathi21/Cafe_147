@@ -407,7 +407,7 @@ export default function OrdersPage() {
           <div
             aria-labelledby="counter-sale-title"
             aria-modal="true"
-            className="grid max-h-[94vh] w-full max-w-6xl overflow-hidden rounded-2xl border border-amber-500/30 bg-[#0b0f15] shadow-2xl lg:grid-cols-[minmax(0,1.7fr)_minmax(300px,0.8fr)]"
+            className="grid h-[92vh] max-h-[960px] w-full max-w-6xl overflow-hidden rounded-2xl border border-amber-500/30 bg-[#0b0f15] shadow-2xl lg:grid-cols-[minmax(0,1.7fr)_minmax(300px,0.8fr)]"
             role="dialog"
           >
             <section className="flex min-h-0 flex-col border-b border-slate-800 lg:border-b-0 lg:border-r">
@@ -439,7 +439,7 @@ export default function OrdersPage() {
                 </label>
                 <div className="flex max-w-full gap-1.5 overflow-x-auto">
                   <button
-                    className={`whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-semibold ${selectedCategoryId === 'ALL' ? 'bg-amber-500 text-slate-950' : 'border border-slate-700 text-slate-300'}`}
+                    className={`whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-semibold ${selectedCategoryId === 'ALL' ? 'bg-amber-100 text-amber-700' : 'border border-slate-700 text-slate-300'}`}
                     onClick={() => setSelectedCategoryId('ALL')}
                     type="button"
                   >
@@ -448,7 +448,7 @@ export default function OrdersPage() {
                   {categories.map((category) => (
                     <button
                       key={category.id}
-                      className={`whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-semibold ${selectedCategoryId === category.id ? 'bg-amber-500 text-slate-950' : 'border border-slate-700 text-slate-300'}`}
+                      className={`whitespace-nowrap rounded-full px-3 py-1.5 text-[11px] font-semibold ${selectedCategoryId === category.id ? 'bg-amber-100 text-amber-700' : 'border border-slate-700 text-slate-300'}`}
                       onClick={() => setSelectedCategoryId(category.id)}
                       type="button"
                     >
@@ -475,7 +475,7 @@ export default function OrdersPage() {
                           <span className="text-amber-400">{formatCurrency(product.price)}</span>
                           <span>{product.stockTracked ? `${product.stockQuantity} left` : 'Untracked'}</span>
                         </span>
-                        {quantity > 0 && <span className="mt-2 block rounded bg-amber-500 px-2 py-1 text-center text-[10px] font-bold text-slate-950">{quantity} in sale</span>}
+                        {quantity > 0 && <span className="mt-2 block rounded bg-amber-100 px-2 py-1 text-center text-[10px] font-bold text-amber-700">{quantity} in sale</span>}
                       </button>
                     )
                   })}

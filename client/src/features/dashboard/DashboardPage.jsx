@@ -1,13 +1,14 @@
 import { AlertTriangle, ArrowRight, Coffee, Gamepad2, Receipt, Wallet } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, getErrorMessage } from '../auth/api'
 import { estimateSessionCharge, formatCurrency, formatElapsed } from '../../lib/format'
+import { useVisibleNowMs } from '../../hooks/useVisibleNowMs'
 
-const CATEGORY_COLORS = ['#22c55e', '#3b82f6', '#a855f7', '#f59e0b', '#ef4444']
+const CATEGORY_COLORS = ['#047857', '#1d4ed8', '#0f766e', '#b45309', '#dc2626']
 const RING_CIRCUMFERENCE = 2 * Math.PI * 39
 
-function DoughnutChart({ categories, total }) {
+const DoughnutChart = memo(function DoughnutChart({ categories, total }) {
   const segments = categories.map((category, index) => {
     const segment = total > 0 ? (category.value / total) * RING_CIRCUMFERENCE : 0
     const offset = categories.slice(0, index)
@@ -19,7 +20,7 @@ function DoughnutChart({ categories, total }) {
     <div className="flex flex-col items-center gap-5 sm:flex-row">
       <div className="relative size-36 shrink-0">
         <svg aria-label={`Sales by category, total ${formatCurrency(total)}`} className="size-full -rotate-90" role="img" viewBox="0 0 100 100">
-          <circle cx="50" cy="50" fill="none" r="39" stroke="#1e293b" strokeWidth="13" />
+          <circle cx="50" cy="50" fill="none" r="39" stroke="#e5e7eb" strokeWidth="13" />
           {segments.map((category) => (
             <circle
               key={category.label}
@@ -52,17 +53,29 @@ function DoughnutChart({ categories, total }) {
       </div>
     </div>
   )
-}
+})
+
+const ActiveSessionMetrics = memo(function ActiveSessionMetrics({ session }) {
+  const nowMs = useVisibleNowMs()
+  return (
+    <div className="text-right">
+      <p className="font-mono text-sm font-semibold text-white">{formatElapsed(session.startedAt, nowMs)}</p>
+      <p className="text-sm font-semibold text-emerald-400">
+        Est. {formatCurrency(estimateSessionCharge(session, nowMs))}
+      </p>
+    </div>
+  )
+})
 
 export default function DashboardPage() {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [nowMs, setNowMs] = useState(0)
 
   useEffect(() => {
     let active = true
     const refresh = () => {
+      if (document.visibilityState !== 'visible') return
       api.get('/dashboard')
         .then(({ data: overview }) => {
           if (!active) return
@@ -76,13 +89,17 @@ export default function DashboardPage() {
           if (active) setLoading(false)
         })
     }
+    const handleVisibilityChange = () => {
+        if (document.visibilityState === 'visible') refresh()
+    }
+
     refresh()
-    const ticker = setInterval(() => setNowMs(Date.now()), 1000)
     const poller = setInterval(refresh, 30_000)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
     return () => {
       active = false
-      clearInterval(ticker)
       clearInterval(poller)
+        document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [])
 
@@ -232,12 +249,7 @@ export default function DashboardPage() {
                       {session.players.map((p) => p.displayName).join(', ')}
                     </p>
                   </div>
-                  <div className="text-right">
-                    <p className="font-mono text-sm font-semibold text-white">{formatElapsed(session.startedAt, nowMs)}</p>
-                    <p className="text-sm font-semibold text-emerald-400">
-                      Est. {formatCurrency(estimateSessionCharge(session, nowMs))}
-                    </p>
-                  </div>
+                  <ActiveSessionMetrics session={session} />
                 </div>
               ))}
             </div>

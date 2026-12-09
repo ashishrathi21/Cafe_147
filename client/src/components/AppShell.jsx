@@ -24,20 +24,38 @@ import { useAuth } from '../features/auth/AuthContext'
 import { api, getErrorMessage } from '../features/auth/api'
 import { formatCurrency } from '../lib/format'
 
-const NAV_ITEMS = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/gaming', label: 'Game Sessions', icon: Gamepad2 },
-  { to: '/orders', label: 'Counter / POS', icon: Coffee, badge: 'pendingOrdersCount' },
-  { to: '/qr-management', label: 'QR Management', icon: QrCode },
-  { to: '/bills', label: 'Invoices & Billing ', icon: Receipt, badge: 'unpaidBillsCount' },
-  { to: '/ledger', label: 'Ledger', icon: BookOpen, adminOnly: true },
-  { to: '/catalog', label: 'Menu & Products', icon: Package, adminOnly: true },
-  { to: '/inventory', label: 'Inventory', icon: Boxes },
-  { to: '/finance', label: 'Expenses', icon: Wallet },
-  { to: '/day-closing', label: 'Day Closing', icon: CalendarCheck },
-  { to: '/reports', label: 'Reports', icon: BarChart3, adminOnly: true },
-  { to: '/team', label: 'Staff Management', icon: Users, adminOnly: true },
-  { to: '/settings', label: 'Settings', icon: Settings, adminOnly: true },
+const NAV_GROUPS = [
+  {
+    id: 'operations',
+    label: 'Operations',
+    items: [
+      { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+      { to: '/gaming', label: 'Game Sessions', icon: Gamepad2 },
+      { to: '/orders', label: 'Counter / POS', icon: Coffee, badge: 'pendingOrdersCount' },
+      { to: '/qr-management', label: 'QR Management', icon: QrCode },
+      { to: '/catalog', label: 'Menu & Products', icon: Package, adminOnly: true },
+      { to: '/inventory', label: 'Inventory', icon: Boxes },
+    ],
+  },
+  {
+    id: 'finance',
+    label: 'Finance',
+    items: [
+      { to: '/bills', label: 'Invoices & Billing', icon: Receipt, badge: 'unpaidBillsCount' },
+      { to: '/ledger', label: 'Ledger', icon: BookOpen, adminOnly: true },
+      { to: '/finance', label: 'Expenses', icon: Wallet },
+      { to: '/day-closing', label: 'Day Closing', icon: CalendarCheck },
+      { to: '/reports', label: 'Reports', icon: BarChart3, adminOnly: true },
+    ],
+  },
+  {
+    id: 'admin',
+    label: 'Admin',
+    items: [
+      { to: '/team', label: 'Staff Management', icon: Users, adminOnly: true },
+      { to: '/settings', label: 'Settings', icon: Settings, adminOnly: true },
+    ],
+  },
 ]
 
 export default function AppShell() {
@@ -47,7 +65,12 @@ export default function AppShell() {
   const [error, setError] = useState('')
   const [overview, setOverview] = useState(null)
 
-  const visibleNav = NAV_ITEMS.filter((item) => !item.adminOnly || user?.role === 'ADMIN')
+  const visibleNavGroups = NAV_GROUPS
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => !item.adminOnly || user?.role === 'ADMIN'),
+    }))
+    .filter((group) => group.items.length > 0)
   const businessDateLabel = new Intl.DateTimeFormat('en-IN', {
     weekday: 'short',
     day: '2-digit',
@@ -59,6 +82,7 @@ export default function AppShell() {
   useEffect(() => {
     let active = true
     async function refreshOverview() {
+      if (document.visibilityState !== 'visible') return
       try {
         const { data } = await api.get('/dashboard')
         if (active) setOverview(data)
@@ -67,11 +91,17 @@ export default function AppShell() {
       }
     }
 
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'visible') refreshOverview()
+    }
+
     refreshOverview()
     const timer = setInterval(refreshOverview, 30_000)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
     return () => {
       active = false
       clearInterval(timer)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [])
 
@@ -88,15 +118,15 @@ export default function AppShell() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0b0f15] text-slate-100 lg:grid lg:grid-cols-[264px_minmax(0,1fr)]">
+    <div className="app-page-surface min-h-screen text-slate-100 lg:grid lg:grid-cols-[264px_minmax(0,1fr)]">
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-[264px] flex-col justify-between border-r border-slate-800 bg-[#10151d] px-4 py-5 transition-transform lg:sticky lg:top-0 lg:h-screen lg:self-start lg:w-auto lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-[264px] flex-col justify-between border-r border-slate-800 bg-[#10151d] px-2 py-2 transition-transform lg:sticky lg:top-0 lg:h-screen lg:self-start lg:w-auto lg:translate-x-0 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="flex items-center justify-between border-b border-slate-800 pb-4">
-            <Link className="flex items-center gap-3" onClick={() => setMobileOpen(false)} to="/">
+            <Link className="flex items-center gap-3 " onClick={() => setMobileOpen(false)} to="/">
               <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-500 text-sm font-black text-slate-950">
                 147
               </div>
@@ -115,35 +145,42 @@ export default function AppShell() {
             </button>
           </div>
 
-          <nav aria-label="Main navigation" className="mt-4 flex-1 space-y-1 overflow-y-auto pr-1">
-            {visibleNav.map((item) => {
-              const Icon = item.icon
-              return (
-                <NavLink
-                  key={item.to}
-                  end={item.end}
-                  onClick={() => setMobileOpen(false)}
-                  to={item.to}
-                  className={({ isActive }) =>
-                    `flex min-h-10.5 items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
-                      isActive
-                        ? 'bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-500/40'
-                        : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
-                    }`
-                  }
-                >
-                  <span className="flex min-w-0 items-center gap-3">
-                    <Icon size={18} className="shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {item.badge && overview?.[item.badge] > 0 && (
-                    <span className="min-w-6 rounded-full bg-amber-500/20 px-2 py-0.5 text-center text-xs font-semibold text-amber-300">
-                      {overview[item.badge]}
-                    </span>
-                  )}
-                </NavLink>
-              )
-            })}
+          <nav aria-label="Main navigation" className="app-sidebar-nav mt-4 flex-1 space-y-5 overflow-y-auto pr-1">
+            {visibleNavGroups.map((group) => (
+              <section aria-labelledby={`nav-group-${group.id}`} className="space-y-1" key={group.id}>
+                <h2 className="app-nav-group-title" id={`nav-group-${group.id}`}>
+                  {group.label}
+                </h2>
+                {group.items.map((item) => {
+                  const Icon = item.icon
+                  return (
+                    <NavLink
+                      key={item.to}
+                      end={item.end}
+                      onClick={() => setMobileOpen(false)}
+                      to={item.to}
+                      className={({ isActive }) =>
+                        `flex min-h-10.5 items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
+                          isActive
+                            ? 'app-nav-link-active bg-emerald-500/15 text-emerald-400'
+                            : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                        }`
+                      }
+                    >
+                      <span className="flex min-w-0 items-center gap-3">
+                        <Icon size={18} className="shrink-0" />
+                        <span className="truncate">{item.label}</span>
+                      </span>
+                      {item.badge && overview?.[item.badge] > 0 && (
+                        <span className="min-w-6 rounded-full bg-amber-500/20 px-2 py-0.5 text-center text-xs font-semibold text-amber-300">
+                          {overview[item.badge]}
+                        </span>
+                      )}
+                    </NavLink>
+                  )
+                })}
+              </section>
+            ))}
           </nav>
         </div>
 
@@ -247,7 +284,7 @@ export default function AppShell() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-8 sm:py-8">
+        <main className="mx-auto w-full max-w-[1440px] flex-1 px-2 py-2 sm:px-4 sm:py-4">
           {error && (
             <p role="alert" className="mb-5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
               {error}

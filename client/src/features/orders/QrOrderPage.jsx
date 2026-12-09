@@ -1,4 +1,4 @@
-import { CheckCircle2, Coffee, Minus, Plus, ShoppingBag, X } from 'lucide-react'
+import { CheckCircle2, Coffee, Leaf, Minus, Plus, ShoppingBag, Star, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { api, getErrorMessage } from '../auth/api'
@@ -98,7 +98,7 @@ export default function QrOrderPage() {
   }
 
   return (
-    <main className="min-h-screen bg-[#0b0f15] pb-28 text-slate-100">
+    <main className="app-page-surface min-h-screen pb-28 text-slate-100">
       <header className="sticky top-0 z-20 border-b border-slate-800 bg-[#10151d]/95 backdrop-blur">
         <div className="mx-auto flex max-w-2xl items-center justify-between px-4 py-3.5">
           <div className="flex items-center gap-3">
@@ -192,7 +192,19 @@ export default function QrOrderPage() {
                         <div className="mt-3 flex items-start justify-between gap-2">
                           <div>
                             <h2 className="text-base font-bold text-white">{product.name}</h2>
-                            <p className="text-xs text-slate-400">{product.category?.name}</p>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs text-slate-400">{product.category?.name}</span>
+                              {product.isVeg && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                                  <Leaf size={11} /> Veg
+                                </span>
+                              )}
+                              {product.isSpecial && (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800">
+                                  <Star size={11} /> Today&apos;s Special
+                                </span>
+                              )}
+                            </div>
                           </div>
                           <span className="shrink-0 text-base font-bold text-emerald-400">
                             {formatCurrency(product.price)}

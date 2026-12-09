@@ -1,0 +1,3 @@
+ALTER TABLE "products"
+ADD COLUMN "isVeg" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN "specialUntil" TIMESTAMP(3);

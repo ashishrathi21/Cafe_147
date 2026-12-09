@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { getBusinessDate, getBusinessDayBounds, getBusinessPeriodBounds } from '../src/utils/time.js'
+import { getBusinessDate, getBusinessDayBounds, getBusinessPeriodBounds, getNextIstMidnight } from '../src/utils/time.js'
 
 test('IST business dates follow local midnight across UTC date boundaries', () => {
   assert.equal(getBusinessDate(new Date('2026-03-01T18:29:00.000Z')), '2026-03-01')
@@ -18,6 +18,11 @@ test('business day bounds span exactly the selected IST business day', () => {
   assert.equal(start.toISOString(), '2026-02-28T18:30:00.000Z')
   assert.equal(end.toISOString(), '2026-03-01T18:29:59.999Z')
   assert.equal(businessDate.toISOString(), '2026-03-01T00:00:00.000Z')
+})
+
+test('menu specials expire at the next IST midnight', () => {
+  assert.equal(getNextIstMidnight(new Date('2026-03-01T18:29:00.000Z')).toISOString(), '2026-03-01T18:30:00.000Z')
+  assert.equal(getNextIstMidnight(new Date('2026-03-01T18:30:00.000Z')).toISOString(), '2026-03-02T18:30:00.000Z')
 })
 
 test('today and yesterday report periods use the configured business cutoff', () => {

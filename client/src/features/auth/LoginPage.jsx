@@ -27,7 +27,7 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="grid min-h-screen bg-[#0b0f15] text-slate-100 lg:grid-cols-2">
+    <main className="app-page-surface grid min-h-screen text-slate-100 lg:grid-cols-2">
       <section className="hidden flex-col justify-between border-r border-slate-800 bg-[#10151d] p-12 lg:flex">
         <div className="flex items-center gap-3">
           <div className="grid size-11 place-items-center rounded-xl bg-emerald-500 text-sm font-black text-slate-950">

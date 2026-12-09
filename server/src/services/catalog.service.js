@@ -1,6 +1,14 @@
 import { prisma } from '../config/database.js'
 import { HttpError } from '../utils/http-error.js'
+import { getNextIstMidnight } from '../utils/time.js'
 import { recordAuditLog } from './audit.service.js'
+
+function withCurrentMenuFlags(product, now = new Date()) {
+  return {
+    ...product,
+    isSpecial: Boolean(product.specialUntil && product.specialUntil > now),
+  }
+}
 
 export async function listCategories({ publicOnly = false } = {}) {
   return prisma.category.findMany({
@@ -84,12 +92,15 @@ export async function listProducts({ activeOnly = false, publicOnly = false, cou
     },
     orderBy: [{ category: { displayOrder: 'asc' } }, { category: { name: 'asc' } }, { name: 'asc' }],
   })
+  const now = new Date()
 
   if (lowStockOnly) {
-    return products.filter((item) => item.isActive && item.stockTracked && item.stockQuantity <= item.lowStockThreshold)
+    return products
+      .filter((item) => item.isActive && item.stockTracked && item.stockQuantity <= item.lowStockThreshold)
+      .map((item) => withCurrentMenuFlags(item, now))
   }
 
-  return products
+  return products.map((item) => withCurrentMenuFlags(item, now))
 }
 
 export async function createProduct(data, actorId) {
@@ -98,13 +109,15 @@ export async function createProduct(data, actorId) {
     throw new HttpError(404, 'Selected category was not found')
   }
 
+  const { isSpecial, ...productData } = data
   return prisma.$transaction(async (tx) => {
     const product = await tx.product.create({
       data: {
-        ...data,
-        sku: data.sku || null,
-        description: data.description || null,
-        imageUrl: data.imageUrl || null,
+        ...productData,
+        specialUntil: isSpecial ? getNextIstMidnight() : null,
+        sku: productData.sku || null,
+        description: productData.description || null,
+        imageUrl: productData.imageUrl || null,
       },
       include: { category: { select: { id: true, name: true, type: true } } },
     })
@@ -130,7 +143,7 @@ export async function createProduct(data, actorId) {
       details: { name: product.name, price: product.price },
     }, tx)
 
-    return product
+    return withCurrentMenuFlags(product)
   })
 }
 
@@ -145,12 +158,15 @@ export async function updateProduct(id, data, actorId) {
   const existing = await prisma.product.findUnique({ where: { id } })
   if (!existing) throw new HttpError(404, 'Product not found')
 
-  const { stockMovementReason, ...productFields } = data
+  const { stockMovementReason, isSpecial, ...productFields } = data
   return prisma.$transaction(async (tx) => {
     const updated = await tx.product.update({
       where: { id },
       data: {
         ...productFields,
+        ...(isSpecial !== undefined
+          ? { specialUntil: isSpecial ? getNextIstMidnight() : null }
+          : {}),
         ...(productFields.sku !== undefined ? { sku: productFields.sku || null } : {}),
         ...(productFields.description !== undefined ? { description: productFields.description || null } : {}),
         ...(productFields.imageUrl !== undefined ? { imageUrl: productFields.imageUrl || null } : {}),
@@ -172,7 +188,7 @@ export async function updateProduct(id, data, actorId) {
       })
     }
 
-    return updated
+    return withCurrentMenuFlags(updated)
   })
 }
 
@@ -252,7 +268,7 @@ export async function adjustInventoryStock({ productId, type, quantity, reason, 
       details: { productName: product.name, delta, balanceAfter: nextStock, reason, supplierNote },
     }, tx)
 
-    return { product: updated, movement }
+    return { product: withCurrentMenuFlags(updated), movement }
   })
 }
 
