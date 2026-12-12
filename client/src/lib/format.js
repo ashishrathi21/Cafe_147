@@ -44,8 +44,9 @@ export function estimateSessionCharge(session, nowMs = Date.now(), overtimeRound
   if (session.packageId || (session.pricingModeSnapshot === 'FIXED' && session.allottedMinutesSnapshot)) {
     const base = Number(session.fixedPriceSnapshot || 0)
     const maxPlayers = session.maxPlayersSnapshot ? Number(session.maxPlayersSnapshot) : null
-    const extraPlayerRate = Number(session.extraPlayerChargeSnapshot || 0)
-    const extraPlayers = extraPlayerRate > 0 && maxPlayers
+    const configuredExtraRate = Number(session.extraPlayerChargeSnapshot || 0)
+    const extraPlayerRate = configuredExtraRate > 0 ? configuredExtraRate : 50
+    const extraPlayers = maxPlayers
       ? Math.max(0, (session.players?.length || 0) - maxPlayers)
       : 0
     const extraPlayerFee = extraPlayers * extraPlayerRate

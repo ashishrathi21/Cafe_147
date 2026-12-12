@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
 import { api, getErrorMessage } from '../auth/api'
 import { formatDateTime } from '../../lib/format'
+import { ROLE_OPTIONS } from '../../lib/permissions'
 
-const INITIAL_FORM = { name: '', email: '', password: '', role: 'STAFF' }
+const INITIAL_FORM = { name: '', email: '', password: '', role: 'FRONT_DESK' }
 
 export default function TeamPage() {
   const { user } = useAuth()
@@ -57,24 +58,28 @@ export default function TeamPage() {
     <div className="space-y-6">
       <header>
         <h1 className="text-2xl font-bold tracking-tight text-white">Staff Management</h1>
-        <p className="mt-1 text-sm text-slate-400">Create staff accounts and control ADMIN vs STAFF access</p>
+        <p className="mt-1 text-sm text-slate-400">Create team accounts and assign each member a position</p>
       </header>
 
       {error && <p role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{error}</p>}
       {notice && <p role="status" className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">{notice}</p>}
 
-      <form className="grid gap-3 rounded-2xl border border-slate-800 bg-[#131820] p-6 sm:grid-cols-2 xl:grid-cols-5" onSubmit={handleCreateUser}>
+      <form autoComplete="off" className="grid gap-3 rounded-2xl border border-slate-800 bg-[#131820] p-6 sm:grid-cols-2 xl:grid-cols-5" onSubmit={handleCreateUser}>
         <h2 className="text-base font-semibold text-white sm:col-span-2 xl:col-span-5">Add Team Member</h2>
         <input
+          autoComplete="off"
           className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
           minLength="2"
+          name="cafe147-staff-name"
           onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
           placeholder="Full name"
           required
           value={form.name}
         />
         <input
+          autoComplete="off"
           className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+          name="cafe147-staff-new-email"
           onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
           placeholder="Email address"
           required
@@ -82,8 +87,10 @@ export default function TeamPage() {
           value={form.email}
         />
         <input
+          autoComplete="new-password"
           className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
           minLength="8"
+          name="cafe147-staff-new-password"
           onChange={(e) => setForm((p) => ({ ...p, password: e.target.value }))}
           placeholder="Initial password (min 8)"
           required
@@ -95,8 +102,9 @@ export default function TeamPage() {
           onChange={(e) => setForm((p) => ({ ...p, role: e.target.value }))}
           value={form.role}
         >
-          <option value="STAFF">Staff</option>
-          <option value="ADMIN">Administrator</option>
+          {ROLE_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>{option.label}</option>
+          ))}
         </select>
         <button
           className="rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
@@ -138,8 +146,9 @@ export default function TeamPage() {
                           onChange={(e) => updateUser(account, { role: e.target.value })}
                           value={account.role}
                         >
-                          <option value="STAFF">STAFF</option>
-                          <option value="ADMIN">ADMIN</option>
+                          {ROLE_OPTIONS.map((option) => (
+                            <option key={option.value} value={option.value}>{option.label}</option>
+                          ))}
                         </select>
                       </td>
                       <td className="py-3 pr-4">

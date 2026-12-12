@@ -7,8 +7,10 @@ import {
   getBillById,
   listBills,
   recordPayment,
+  recordSplitPayments,
   reversePayment,
   setBillPayers,
+  setBillSettlement,
   updateGroupTab,
   voidBill,
 } from '../services/bills.service.js'
@@ -54,8 +56,18 @@ export const putBillItemPayers = asyncHandler(async (req, res) => {
   res.json({ bill })
 })
 
+export const putBillSettlement = asyncHandler(async (req, res) => {
+  const bill = await setBillSettlement(req.params.id, req.validatedBody, req.user.id)
+  res.json({ bill })
+})
+
 export const postPayment = asyncHandler(async (req, res) => {
   const bill = await recordPayment(req.params.id, req.validatedBody, req.user.id)
+  res.status(201).json({ bill })
+})
+
+export const postSplitPayments = asyncHandler(async (req, res) => {
+  const bill = await recordSplitPayments(req.params.id, req.validatedBody, req.user.id)
   res.status(201).json({ bill })
 })
 

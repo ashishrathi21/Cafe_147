@@ -28,9 +28,6 @@ export const createProductSchema = z.object({
     (v) => (v === '' || v === null || v === undefined ? null : v),
     z.coerce.number().min(0).nullable().optional(),
   ),
-  stockTracked: z.boolean().default(false),
-  stockQuantity: z.coerce.number().int().min(0).default(0),
-  lowStockThreshold: z.coerce.number().int().min(0).default(5),
   publicOrderEnabled: z.boolean().default(false),
   counterOrderEnabled: z.boolean().default(true),
   isActive: z.boolean().default(true),
@@ -39,19 +36,7 @@ export const createProductSchema = z.object({
 export const updateProductSchema = createProductSchema.partial().extend({
   isVeg: z.boolean().optional(),
   isSpecial: z.boolean().optional(),
-  stockTracked: z.boolean().optional(),
-  stockQuantity: z.coerce.number().int().min(0).optional(),
-  lowStockThreshold: z.coerce.number().int().min(0).optional(),
   publicOrderEnabled: z.boolean().optional(),
   counterOrderEnabled: z.boolean().optional(),
   isActive: z.boolean().optional(),
-  stockMovementReason: z.string().trim().min(3).max(200).optional(),
-})
-
-export const stockAdjustmentSchema = z.object({
-  productId: z.string().min(1),
-  type: z.enum(['STOCK_ADDITION', 'STOCK_DEDUCTION', 'DAMAGED', 'MANUAL_ADJUSTMENT']),
-  quantity: z.coerce.number().int().refine((n) => n !== 0, 'Quantity cannot be zero'),
-  reason: z.string().trim().min(3).max(200),
-  supplierNote: z.string().trim().max(200).optional().nullable(),
 })

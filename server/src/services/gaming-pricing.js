@@ -1,6 +1,8 @@
 import { roundMoney, toNumber } from '../utils/money.js'
 import { BUSINESS_TIME_ZONE } from '../utils/time.js'
 
+const DEFAULT_EXTRA_PLAYER_CHARGE = 50
+
 const weekdayFormatter = new Intl.DateTimeFormat('en-US', {
   timeZone: BUSINESS_TIME_ZONE,
   weekday: 'short',
@@ -48,10 +50,15 @@ export function calculateSessionCharge(session, endedAt = new Date(), settings =
     const allottedMinutes = Number(session.allottedMinutesSnapshot || 0)
     const maxPlayers = session.maxPlayersSnapshot ? Number(session.maxPlayersSnapshot) : null
     const playerCount = Number(session.playerCount ?? session.players?.length ?? 0)
-    const extraPlayerRate = roundMoney(toNumber(session.extraPlayerChargeSnapshot || 0))
+    const configuredExtraRate = roundMoney(toNumber(session.extraPlayerChargeSnapshot || 0))
+    // Extra players beyond the package limit are always billed. If a package has no
+    // explicit extra-player rate configured, fall back to the house default.
+    const extraPlayerRate = configuredExtraRate > 0 ? configuredExtraRate : DEFAULT_EXTRA_PLAYER_CHARGE
     const rd30Allowed = settings?.rdExtraChargeOn30Min ?? true
-    const appliesExtraPlayer = extraPlayerRate > 0 && maxPlayers !== null
-      && !(allottedMinutes === 30 && !rd30Allowed)
+    const isRd30 = String(session.packageNameSnapshot || '').toUpperCase().startsWith('RD')
+      && allottedMinutes === 30
+    const appliesExtraPlayer = maxPlayers !== null
+      && !(isRd30 && !rd30Allowed)
     const extraPlayers = appliesExtraPlayer ? Math.max(0, playerCount - maxPlayers) : 0
     const extraPlayerCharge = roundMoney(extraPlayers * extraPlayerRate)
 
@@ -73,6 +80,7 @@ export function calculateSessionCharge(session, endedAt = new Date(), settings =
       overtimeIntervals,
       overtimeCharge,
       extraPlayers,
+      extraPlayerRate,
       extraPlayerCharge,
       extraChargeTotal,
       billableIntervals: 1,

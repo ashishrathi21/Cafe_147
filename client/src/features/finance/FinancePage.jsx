@@ -1,9 +1,9 @@
-import { Download, SlidersHorizontal, Wallet } from 'lucide-react'
+import { Download, Plus, Wallet, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { api, getErrorMessage } from '../auth/api'
 import { formatCurrency, formatDateTime, methodBadgeClass } from '../../lib/format'
+import { isAdminRole } from '../../lib/permissions'
 
 function timestampAtBusinessDayStart(date, cutoffHour) {
   const [year, month, day] = date.split('-').map(Number)
@@ -11,7 +11,8 @@ function timestampAtBusinessDayStart(date, cutoffHour) {
 }
 
 const EMPTY_FORM = { categoryId: '', amount: '', description: '', method: 'CASH' }
-const EXPENSE_PERIODS = [['today', 'Today'], ['week', 'Week'], ['month', 'Month']]
+const EXPENSE_PERIODS = [['today', 'Today'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['custom', 'Custom']]
+const PAYMENT_METHODS = [['CASH', 'Cash'], ['UPI', 'UPI'], ['CREDIT_CARD', 'Card']]
 
 export default function FinancePage() {
   const { user } = useAuth()
@@ -20,10 +21,11 @@ export default function FinancePage() {
   const [expenses, setExpenses] = useState([])
   const [categories, setCategories] = useState([])
   const [form, setForm] = useState(EMPTY_FORM)
-  const [newCategory, setNewCategory] = useState('')
   const [expensePeriod, setExpensePeriod] = useState('today')
+  const [expenseFrom, setExpenseFrom] = useState('')
+  const [expenseTo, setExpenseTo] = useState('')
   const [expenseCategory, setExpenseCategory] = useState('all')
-  const [manageCategories, setManageCategories] = useState(false)
+  const [showForm, setShowForm] = useState(false)
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [downloading, setDownloading] = useState(false)
@@ -31,10 +33,18 @@ export default function FinancePage() {
   const [notice, setNotice] = useState('')
 
   const loadData = useCallback(async () => {
+    const customIncomplete = expensePeriod === 'custom' && (!expenseFrom || !expenseTo)
+    const expenseParams = new URLSearchParams({ period: expensePeriod })
+    if (expensePeriod === 'custom') {
+      expenseParams.set('from', expenseFrom)
+      expenseParams.set('to', expenseTo)
+    }
     try {
       const [summaryRes, expenseRes, categoryRes] = await Promise.all([
         api.get(`/finance/summary?date=${date}`),
-        api.get(`/finance/expenses?period=${expensePeriod}`),
+        customIncomplete
+          ? Promise.resolve({ data: { expenses: [] } })
+          : api.get(`/finance/expenses?${expenseParams}`),
         api.get('/finance/expense-categories'),
       ])
       if (!date) setDate(summaryRes.data.summary.businessDate)
@@ -51,7 +61,7 @@ export default function FinancePage() {
     } finally {
       setLoading(false)
     }
-  }, [date, expensePeriod])
+  }, [date, expensePeriod, expenseFrom, expenseTo])
 
   useEffect(() => {
     Promise.resolve().then(loadData)
@@ -69,6 +79,7 @@ export default function FinancePage() {
         spentAt: date ? timestampAtBusinessDayStart(date, cutoffHour) : undefined,
       })
       setForm((prev) => ({ ...prev, amount: '', description: '' }))
+      setShowForm(false)
       setNotice('Expense recorded.')
       await loadData()
     } catch (requestError) {
@@ -78,26 +89,19 @@ export default function FinancePage() {
     }
   }
 
-  async function handleAddCategory(event) {
-    event.preventDefault()
-    if (!newCategory.trim()) return
-    setError('')
-    try {
-      const { data } = await api.post('/finance/expense-categories', { name: newCategory.trim() })
-      setCategories((prev) => [...prev, data.category].sort((a, b) => a.name.localeCompare(b.name)))
-      setForm((prev) => ({ ...prev, categoryId: data.category.id }))
-      setNewCategory('')
-      setNotice('Expense category added.')
-    } catch (requestError) {
-      setError(getErrorMessage(requestError))
-    }
-  }
-
   async function handleDownloadExpenses() {
+    if (expensePeriod === 'custom' && (!expenseFrom || !expenseTo)) {
+      setError('Pick both From and To dates before exporting the custom range.')
+      return
+    }
     setDownloading(true)
     setError('')
     try {
       const params = new URLSearchParams({ format: 'xlsx', period: expensePeriod })
+      if (expensePeriod === 'custom') {
+        params.set('from', expenseFrom)
+        params.set('to', expenseTo)
+      }
       const response = await api.get(`/reports/expense/export?${params}`, { responseType: 'blob' })
       const url = window.URL.createObjectURL(response.data)
       const link = document.createElement('a')
@@ -137,115 +141,112 @@ export default function FinancePage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {user?.role === 'ADMIN' && (
-            <>
-              <button
-                className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-[#131820] px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800"
-                onClick={() => setManageCategories((v) => !v)}
-                type="button"
-              >
-                <SlidersHorizontal size={16} /> Categories
-              </button>
-              <button
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
-                disabled={downloading}
-                onClick={handleDownloadExpenses}
-                type="button"
-              >
-                <Download size={16} /> {downloading ? 'Preparing…' : 'Export Excel'}
-              </button>
-            </>
+          {isAdminRole(user?.role) && (
+            <button
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-[#131820] px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+              disabled={downloading}
+              onClick={handleDownloadExpenses}
+              type="button"
+            >
+              <Download size={16} /> {downloading ? 'Preparing…' : 'Export Excel'}
+            </button>
           )}
-          <Link
-            className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-[#131820] px-4 py-2 text-sm font-semibold text-emerald-400 hover:bg-slate-800"
-            to="/day-closing"
+          <button
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400"
+            onClick={() => setShowForm((v) => !v)}
+            type="button"
           >
-            Day Closing →
-          </Link>
+            {showForm ? <><X size={16} /> Close</> : <><Plus size={16} /> Add Expense</>}
+          </button>
         </div>
       </header>
 
       {error && <p role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{error}</p>}
       {notice && <p role="status" className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">{notice}</p>}
 
-      <section className="rounded-2xl border border-slate-800 bg-[#131820] p-6">
-        <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-white">
-          <Wallet size={18} className="text-emerald-400" />
-          Add Expense Entry
-        </h2>
-        <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6" onSubmit={handleAddExpense}>
-          <input
-            aria-label="Expense date"
-            className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
-            onChange={(e) => setDate(e.target.value)}
-            type="date"
-            value={date}
-          />
-          <select
-            aria-label="Expense category"
-            className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
-            onChange={(e) => setForm((p) => ({ ...p, categoryId: e.target.value }))}
-            required
-            value={form.categoryId}
-          >
-            {categories.filter((c) => c.isActive).map((cat) => (
-              <option key={cat.id} value={cat.id}>{cat.name}</option>
-            ))}
-          </select>
-          <input
-            className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white lg:col-span-2"
-            maxLength="200"
-            onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
-            placeholder="Description (e.g. Milk, tea leaves, cue chalk)"
-            required
-            value={form.description}
-          />
-          <input
-            className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
-            min="0.01"
-            onChange={(e) => setForm((p) => ({ ...p, amount: e.target.value }))}
-            placeholder="Amount (₹)"
-            required
-            step="0.01"
-            type="number"
-            value={form.amount}
-          />
-          <div className="flex gap-2">
-            <select
-              aria-label="Payment method"
-              className="flex-1 rounded-xl border border-slate-700 bg-[#0b0f15] px-3 py-2.5 text-sm text-white"
-              onChange={(e) => setForm((p) => ({ ...p, method: e.target.value }))}
-              value={form.method}
-            >
-              <option value="CASH">Cash</option>
-              <option value="UPI">UPI</option>
-              <option value="CREDIT_CARD">Card</option>
-            </select>
-            <button
-              className="rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
-              disabled={submitting || categories.length === 0}
-              type="submit"
-            >
-              {submitting ? '…' : 'Add'}
-            </button>
-          </div>
-        </form>
-      </section>
-
-      {manageCategories && user?.role === 'ADMIN' && (
-        <form className="flex flex-wrap gap-3 rounded-2xl border border-slate-800 bg-[#131820] p-5" onSubmit={handleAddCategory}>
-          <input
-            className="min-w-60 flex-1 rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
-            minLength="2"
-            onChange={(e) => setNewCategory(e.target.value)}
-            placeholder="New expense category name"
-            required
-            value={newCategory}
-          />
-          <button className="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-semibold text-slate-950" type="submit">
-            Add Category
-          </button>
-        </form>
+      {showForm && (
+        <section className="rounded-2xl border border-slate-800 bg-[#131820] p-6">
+          <h2 className="mb-4 flex items-center gap-2 text-base font-semibold text-white">
+            <Wallet size={18} className="text-emerald-400" />
+            Add Expense Entry
+          </h2>
+          <form className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" onSubmit={handleAddExpense}>
+            <label className="block text-xs text-slate-400">
+              Date
+              <input
+                aria-label="Expense date"
+                className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+                onChange={(e) => setDate(e.target.value)}
+                type="date"
+                value={date}
+              />
+            </label>
+            <label className="block text-xs text-slate-400">
+              Amount (₹)
+              <input
+                className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+                min="0.01"
+                onChange={(e) => setForm((p) => ({ ...p, amount: e.target.value }))}
+                placeholder="0.00"
+                required
+                step="0.01"
+                type="number"
+                value={form.amount}
+              />
+            </label>
+            <label className="block text-xs text-slate-400">
+              Payment Method
+              <select
+                className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+                onChange={(e) => setForm((p) => ({ ...p, method: e.target.value }))}
+                value={form.method}
+              >
+                {PAYMENT_METHODS.map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-xs text-slate-400">
+              Category
+              <select
+                className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+                onChange={(e) => setForm((p) => ({ ...p, categoryId: e.target.value }))}
+                required
+                value={form.categoryId}
+              >
+                {categories.filter((c) => c.isActive).map((cat) => (
+                  <option key={cat.id} value={cat.id}>{cat.name}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-xs text-slate-400 sm:col-span-2">
+              Description (optional)
+              <input
+                className="mt-1 w-full rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+                maxLength="200"
+                onChange={(e) => setForm((p) => ({ ...p, description: e.target.value }))}
+                placeholder="e.g. Milk, tea leaves, cue chalk"
+                value={form.description}
+              />
+            </label>
+            <div className="flex items-end justify-end gap-2 sm:col-span-2 lg:col-span-3">
+              <button
+                className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-800"
+                onClick={() => setShowForm(false)}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button
+                className="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                disabled={submitting || categories.length === 0}
+                type="submit"
+              >
+                {submitting ? 'Saving…' : 'Add Expense'}
+              </button>
+            </div>
+          </form>
+        </section>
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -281,6 +282,30 @@ export default function FinancePage() {
         </div>
       </div>
 
+      {expensePeriod === 'custom' && (
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-800 bg-[#131820] px-4 py-3">
+          <span className="text-xs font-semibold text-slate-400">Custom range</span>
+          <input
+            aria-label="Custom range start date"
+            className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2 text-xs text-white"
+            onChange={(e) => setExpenseFrom(e.target.value)}
+            type="date"
+            value={expenseFrom}
+          />
+          <span className="text-xs text-slate-500">to</span>
+          <input
+            aria-label="Custom range end date"
+            className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2 text-xs text-white"
+            onChange={(e) => setExpenseTo(e.target.value)}
+            type="date"
+            value={expenseTo}
+          />
+          {(!expenseFrom || !expenseTo) && (
+            <span className="text-xs text-amber-400">Pick both dates to load this range</span>
+          )}
+        </div>
+      )}
+
       <section className="overflow-hidden rounded-2xl border border-slate-800 bg-[#131820]">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[640px] text-left text-sm">
@@ -303,7 +328,7 @@ export default function FinancePage() {
                 <tr key={expense.id}>
                   <td className="px-4 py-3 text-slate-400">{formatDateTime(expense.spentAt)}</td>
                   <td className="px-4 py-3 font-medium text-slate-200">{expense.category.name}</td>
-                  <td className="px-4 py-3 text-white">{expense.description}</td>
+                  <td className="px-4 py-3 text-white">{expense.description || '—'}</td>
                   <td className="px-4 py-3 text-slate-400">{expense.createdBy?.name || '—'}</td>
                   <td className="px-4 py-3">
                     <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${methodBadgeClass(expense.method)}`}>

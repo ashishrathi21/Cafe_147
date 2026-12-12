@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { api, getErrorMessage } from '../auth/api'
 import { formatCurrency, statusBadgeClass } from '../../lib/format'
+import { isAdminRole } from '../../lib/permissions'
 
 export default function DayClosingPage() {
   const { user } = useAuth()
@@ -100,7 +101,7 @@ export default function DayClosingPage() {
         from: summary.businessDate,
         to: summary.businessDate,
       })
-      const response = await api.get(`/reports/overall/export?${params}`, { responseType: 'blob' })
+      const response = await api.get(`/reports/closing/export?${params}`, { responseType: 'blob' })
       const url = window.URL.createObjectURL(response.data)
       const link = document.createElement('a')
       link.href = url
@@ -140,7 +141,7 @@ export default function DayClosingPage() {
             type="date"
             value={date}
           />
-          {user?.role === 'ADMIN' && summary && (
+          {isAdminRole(user?.role) && summary && (
             <button
               className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-[#131820] px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800"
               disabled={downloading}
@@ -276,7 +277,7 @@ export default function DayClosingPage() {
                     <p className="mt-1 text-xs text-amber-300">Discrepancy note: {summary.existingClosing.discrepancyReason}</p>
                   )}
                 </div>
-                {user?.role === 'ADMIN' && (
+                {isAdminRole(user?.role) && (
                   <button
                     className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-500/25"
                     onClick={() => handleReopen(summary.existingClosing.id)}
@@ -286,7 +287,7 @@ export default function DayClosingPage() {
                   </button>
                 )}
               </div>
-            ) : user?.role !== 'ADMIN' ? (
+            ) : !isAdminRole(user?.role) ? (
               <p className="text-sm text-slate-400">Only an administrator can finalize or reopen day closing.</p>
             ) : (
               <form className="grid gap-4 sm:grid-cols-4" onSubmit={handleCloseDay}>

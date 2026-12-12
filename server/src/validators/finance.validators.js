@@ -12,7 +12,7 @@ export const updateExpenseCategorySchema = z.object({
 export const createExpenseSchema = z.object({
   categoryId: z.string().min(1),
   amount: z.coerce.number().positive(),
-  description: z.string().trim().min(2).max(200),
+  description: z.string().trim().max(200).optional(),
   method: z.enum(['CASH', 'UPI', 'CREDIT_CARD']),
   spentAt: z.string().datetime().optional(),
 })

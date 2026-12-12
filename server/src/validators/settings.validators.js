@@ -7,8 +7,13 @@ const optionalText = (max) => z.preprocess(
 
 export const updateSettingsSchema = z.object({
   businessName: z.string().trim().min(2).max(80).optional(),
+  cafeTagline: optionalText(120),
   businessAddress: optionalText(200),
+  businessCity: optionalText(80),
   businessPhone: optionalText(40),
+  businessEmail: optionalText(120),
+  gstRate: z.coerce.number().min(0).max(100).optional(),
+  serviceChargeRate: z.coerce.number().min(0).max(100).optional(),
   receiptFooter: optionalText(200),
   upiId: optionalText(120),
   defaultOpeningCash: z.coerce.number().min(0).max(99_999_999.99).optional(),

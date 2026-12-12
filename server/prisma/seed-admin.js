@@ -24,10 +24,10 @@ async function main() {
       name: BOOTSTRAP_ADMIN_NAME.trim(),
       email,
       passwordHash: await bcrypt.hash(BOOTSTRAP_ADMIN_PASSWORD, 12),
-      role: 'ADMIN',
+      role: 'OWNER',
     },
   })
-  console.log(`Created initial administrator: ${email}`)
+  console.log(`Created initial owner: ${email}`)
 }
 
 main()

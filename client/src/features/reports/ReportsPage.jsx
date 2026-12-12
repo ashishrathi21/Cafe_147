@@ -13,16 +13,13 @@ const REPORTS = [
   ['expense', 'Expenses'],
   ['payment', 'Payment Collections'],
   ['outstanding', 'Outstanding'],
-  ['inventory', 'Inventory'],
   ['closing', 'Day Closings'],
 ]
 
 const PERIODS = [
   ['today', 'Today'],
-  ['yesterday', 'Yesterday'],
   ['week', 'Week'],
   ['month', 'Month'],
-  ['six-months', '6 Months'],
   ['year', 'Year'],
   ['custom', 'Custom'],
 ]
@@ -129,24 +126,26 @@ export default function ReportsPage() {
             Category revenue, Cash/UPI/Card collections, operating surplus, and formatted Excel/CSV workbooks
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {PERIODS.map(([key, label]) => (
-            <button
-              key={key}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
-                period === key ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 bg-[#131820] text-slate-300'
-              }`}
-              onClick={() => setPeriod(key)}
-              type="button"
-            >
-              {label}
-            </button>
-          ))}
+        <div className="flex flex-col items-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            {PERIODS.map(([key, label]) => (
+              <button
+                key={key}
+                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
+                  period === key ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 bg-[#131820] text-slate-300'
+                }`}
+                onClick={() => setPeriod(key)}
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           {period === 'custom' && (
-            <>
+            <div className="flex items-center gap-1.5">
               <input className="rounded-xl border border-slate-700 bg-[#131820] px-3 py-1.5 text-xs text-white" onChange={(e) => setFrom(e.target.value)} type="date" value={from} />
               <input className="rounded-xl border border-slate-700 bg-[#131820] px-3 py-1.5 text-xs text-white" onChange={(e) => setTo(e.target.value)} type="date" value={to} />
-            </>
+            </div>
           )}
         </div>
       </header>

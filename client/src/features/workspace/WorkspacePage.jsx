@@ -24,9 +24,9 @@ export default function WorkspacePage() {
     <main className="min-h-screen">
       <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-4 sm:px-10">
         <div className="flex items-center gap-3">
-          <div className="grid size-10 place-items-center rounded-xl bg-slate-950 font-black text-amber-300">147</div>
+          <div className="grid size-10 place-items-center rounded-xl bg-slate-950 font-display font-black text-amber-300">147</div>
           <div>
-            <p className="font-semibold text-slate-900">Cafe 147</p>
+            <p className="font-display font-semibold text-slate-900">Cafe 147</p>
             <p className="text-xs text-slate-500">Management workspace</p>
           </div>
         </div>

@@ -78,6 +78,33 @@ export async function regenerateTableCode(id, actorId) {
   return updated
 }
 
+export async function deleteTable(id, actorId) {
+  const table = await prisma.cafeTable.findUnique({
+    where: { id },
+    include: {
+      _count: {
+        select: {
+          orders: { where: { status: { in: ['PENDING', 'PREPARING', 'READY'] } } },
+          bills: { where: { status: { in: ['UNPAID', 'PARTIALLY_PAID'] } } },
+        },
+      },
+    },
+  })
+  if (!table) throw new HttpError(404, 'Table not found')
+  if (table._count.bills > 0 || table._count.orders > 0) {
+    throw new HttpError(409, `${table.name} has open bills or orders. Settle them before deleting.`)
+  }
+  await prisma.cafeTable.delete({ where: { id } })
+  await recordAuditLog({
+    actorId,
+    action: 'TABLE_DELETED',
+    entityType: 'CafeTable',
+    entityId: id,
+    details: { tableNumber: table.tableNumber, name: table.name, code: table.code },
+  })
+  return table
+}
+
 export async function resolvePublicTable(tableParam) {
   if (!tableParam) return null
   const trimmed = String(tableParam).trim()

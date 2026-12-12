@@ -1,9 +1,10 @@
-import { Ban, CheckCircle2, Download, Eye, FileText, MessageCircle, Plus, Receipt, RotateCcw, Search, Split, UserPlus, X } from 'lucide-react'
+import { Ban, CheckCircle2, Download, Eye, MessageCircle, Plus, Receipt, RotateCcw, Search, Split, UserPlus, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { api, getErrorMessage } from '../auth/api'
 import { formatCurrency, formatDateTime, methodBadgeClass, newIdempotencyKey, statusBadgeClass } from '../../lib/format'
+import { isAdminRole } from '../../lib/permissions'
 
 const PAYMENT_METHOD_LABELS = {
   CASH: 'Cash',
@@ -468,10 +469,10 @@ export default function BillsPage() {
     <div className="space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-start gap-3">
-          <FileText className="mt-1 shrink-0 text-cyan-400" size={20} />
+
           <div>
-            <h1 className="text-xl font-extrabold uppercase tracking-wide text-white">
-              Invoices &amp; Billing  <span className="text-slate-400">({filteredBills.length})</span>
+            <h1 className="text-2xl font-bold tracking-tight text-white">
+              Invoices &amp; Billing  
             </h1>
             <p className="mt-1 text-xs text-slate-400">All gaming sessions, POS orders, payments, and printable invoices.</p>
           </div>
@@ -682,17 +683,17 @@ export default function BillsPage() {
                   <button
                     className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-[#0b0f15] px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
                     disabled={
-                      (remaining > 0.01 && user?.role !== 'ADMIN')
+                      (remaining > 0.01 && !isAdminRole(user?.role))
                       || activeTabSessions.length > 0
                       || unassignedCount > 0
                     }
                     onClick={() => setCloseModalOpen(true)}
-                    title={remaining > 0.01 && user?.role !== 'ADMIN' ? 'An administrator must authorize a write-off before closing with an outstanding balance.' : undefined}
+                    title={remaining > 0.01 && !isAdminRole(user?.role) ? 'An administrator must authorize a write-off before closing with an outstanding balance.' : undefined}
                     type="button"
                   >
                     <CheckCircle2 size={16} className="text-emerald-400" /> Close Tab
                   </button>
-                  {user?.role === 'ADMIN' && Number(selectedBill.amountPaid) === 0 && (
+                  {isAdminRole(user?.role) && Number(selectedBill.amountPaid) === 0 && (
                     <button
                       className="inline-flex items-center gap-2 rounded-xl border border-rose-500/40 px-4 py-2.5 text-sm font-semibold text-rose-300 hover:bg-rose-500/10"
                       onClick={handleVoidBill}
@@ -979,7 +980,7 @@ export default function BillsPage() {
                           <span className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${statusBadgeClass(payment.status)}`}>
                             {payment.status}
                           </span>
-                          {user?.role === 'ADMIN' && payment.status === 'SUCCEEDED' && (
+                          {isAdminRole(user?.role) && payment.status === 'SUCCEEDED' && (
                             <button
                               className="inline-flex items-center gap-1 rounded-xl border border-rose-500/40 px-3 py-1.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/10"
                               onClick={() => handleReversePayment(payment.id)}
@@ -1123,7 +1124,7 @@ export default function BillsPage() {
             {remaining > 0.01 && (
               <div className="space-y-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-300">
                 <p>Outstanding balance remains. Collect payment first, or an administrator can authorize a write-off reason below:</p>
-                {user?.role === 'ADMIN' && (
+                {isAdminRole(user?.role) && (
                   <input
                     className="w-full rounded-lg border border-amber-500/40 bg-[#0b0f15] px-3 py-2 text-sm text-white"
                     minLength={3}
@@ -1139,7 +1140,7 @@ export default function BillsPage() {
               <button className="rounded-xl border border-slate-700 px-4 py-2 text-sm text-slate-300" onClick={() => setCloseModalOpen(false)} type="button">Cancel</button>
               <button
                 className="rounded-xl bg-emerald-500 px-4 py-2 text-sm font-bold text-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={remaining > 0.01 && user?.role === 'ADMIN' && writeOffReason.trim().length < 3}
+                disabled={remaining > 0.01 && isAdminRole(user?.role) && writeOffReason.trim().length < 3}
                 type="submit"
               >
                 Confirm Close Tab

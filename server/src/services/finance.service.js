@@ -7,6 +7,7 @@ import { getBusinessDayBounds, getBusinessPeriodBounds } from '../utils/time.js'
 import { recordAuditLog } from './audit.service.js'
 import { validateClosingOverride } from './day-closing-rules.js'
 import { getBusinessSettings } from './settings.service.js'
+import { isAdminRole } from '../config/roles.js'
 
 export async function listExpenseCategories() {
   return prisma.expenseCategory.findMany({ orderBy: { name: 'asc' } })
@@ -36,13 +37,15 @@ export async function updateExpenseCategory(id, data, actorId) {
   return category
 }
 
-export async function listExpenses({ date, period } = {}) {
+export async function listExpenses({ date, period, from, to } = {}) {
   const where = {}
   if (date) {
     const { start, end } = getBusinessDayBounds(date, env.BUSINESS_DAY_CUTOFF_HOUR)
     where.spentAt = { gte: start, lte: end }
   } else if (period) {
     const { start, end } = getBusinessPeriodBounds(period, {
+      from,
+      to,
       cutoffHour: env.BUSINESS_DAY_CUTOFF_HOUR,
     })
     where.spentAt = { gte: start, lte: end }
@@ -61,7 +64,7 @@ export async function listExpenses({ date, period } = {}) {
 
 export async function createExpense(data, user) {
   const settings = await getBusinessSettings()
-  if (user.role !== 'ADMIN' && !settings.staffCanRecordExpenses) {
+  if (!isAdminRole(user.role) && !settings.staffCanRecordExpenses) {
     throw new HttpError(403, 'Staff expense entry is currently disabled by administrator settings')
   }
 
@@ -69,7 +72,7 @@ export async function createExpense(data, user) {
     data: {
       categoryId: data.categoryId,
       amount: roundMoney(data.amount),
-      description: data.description,
+      description: data.description?.trim() || null,
       method: data.method,
       spentAt: data.spentAt ? new Date(data.spentAt) : new Date(),
       createdById: user.id,

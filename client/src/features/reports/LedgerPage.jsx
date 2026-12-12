@@ -15,10 +15,8 @@ const CATEGORY_FILTERS = [
 
 const PERIODS = [
   ['today', 'Today'],
-  ['yesterday', 'Yesterday'],
   ['week', 'Week'],
   ['month', 'Month'],
-  ['six-months', '6 Months'],
   ['year', 'Year'],
   ['custom', 'Custom'],
 ]
@@ -146,7 +144,7 @@ export default function LedgerPage() {
       {error && <p role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{error}</p>}
 
       <section className="space-y-4 rounded-2xl border border-slate-800 bg-[#131820] p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex flex-wrap gap-1.5">
             {CATEGORY_FILTERS.map(([key, label]) => (
               <button
@@ -162,19 +160,27 @@ export default function LedgerPage() {
             ))}
           </div>
 
-          <div className="flex flex-wrap gap-1.5">
-            {PERIODS.map(([key, label]) => (
-              <button
-                key={key}
-                className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
-                  period === key ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 text-slate-300'
-                }`}
-                onClick={() => setPeriod(key)}
-                type="button"
-              >
-                {label}
-              </button>
-            ))}
+          <div className="flex flex-col items-end gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {PERIODS.map(([key, label]) => (
+                <button
+                  key={key}
+                  className={`rounded-full px-3.5 py-1.5 text-xs font-semibold ${
+                    period === key ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 text-slate-300'
+                  }`}
+                  onClick={() => setPeriod(key)}
+                  type="button"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {period === 'custom' && (
+              <div className="flex items-center gap-1.5">
+                <input className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3 py-1.5 text-xs text-white" onChange={(e) => setFrom(e.target.value)} type="date" value={from} />
+                <input className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3 py-1.5 text-xs text-white" onChange={(e) => setTo(e.target.value)} type="date" value={to} />
+              </div>
+            )}
           </div>
         </div>
 
@@ -218,13 +224,6 @@ export default function LedgerPage() {
             {tables.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
         </div>
-
-        {period === 'custom' && (
-          <div className="flex flex-wrap gap-3">
-            <input className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2 text-sm text-white" onChange={(e) => setFrom(e.target.value)} type="date" value={from} />
-            <input className="rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2 text-sm text-white" onChange={(e) => setTo(e.target.value)} type="date" value={to} />
-          </div>
-        )}
       </section>
 
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-5">

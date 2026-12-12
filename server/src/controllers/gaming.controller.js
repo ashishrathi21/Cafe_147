@@ -1,10 +1,12 @@
 import {
+  addPlayerToSession,
   addSessionExtraCharge,
   attachSessionToTab,
   cancelSession,
   cancelReservation,
   createResource,
   createReservation,
+  deleteResource,
   endSession,
   getResourceHistory,
   listPackages,
@@ -34,6 +36,11 @@ export const postResource = asyncHandler(async (req, res) => {
 export const patchResource = asyncHandler(async (req, res) => {
   const resource = await updateResource(req.params.id, req.validatedBody, req.user.id)
   res.json({ resource })
+})
+
+export const deleteResourceHandler = asyncHandler(async (req, res) => {
+  await deleteResource(req.params.id, req.user.id)
+  res.status(204).end()
 })
 
 export const postResourceReservation = asyncHandler(async (req, res) => {
@@ -99,6 +106,11 @@ export const postSwitchGame = asyncHandler(async (req, res) => {
 export const postSessionExtraCharge = asyncHandler(async (req, res) => {
   const session = await addSessionExtraCharge(req.params.id, req.validatedBody, req.user)
   res.json({ session })
+})
+
+export const postSessionPlayer = asyncHandler(async (req, res) => {
+  const session = await addPlayerToSession(req.params.id, req.validatedBody, req.user)
+  res.status(201).json({ session })
 })
 
 export const postAttachSessionTab = asyncHandler(async (req, res) => {

@@ -9,8 +9,13 @@ export async function getBusinessSettings() {
   return settings || {
     id: SETTINGS_ID,
     businessName: 'Cafe 147',
+    cafeTagline: null,
     businessAddress: null,
+    businessCity: null,
     businessPhone: null,
+    businessEmail: null,
+    gstRate: 0,
+    serviceChargeRate: 0,
     receiptFooter: null,
     upiId: null,
     defaultOpeningCash: 0,
@@ -30,8 +35,13 @@ export async function getBusinessSettings() {
 export async function updateBusinessSettings(data, actorId = null) {
   const payload = {
     ...(data.businessName !== undefined ? { businessName: data.businessName.trim() } : {}),
+    ...(data.cafeTagline !== undefined ? { cafeTagline: data.cafeTagline?.trim() || null } : {}),
     ...(data.businessAddress !== undefined ? { businessAddress: data.businessAddress?.trim() || null } : {}),
+    ...(data.businessCity !== undefined ? { businessCity: data.businessCity?.trim() || null } : {}),
     ...(data.businessPhone !== undefined ? { businessPhone: data.businessPhone?.trim() || null } : {}),
+    ...(data.businessEmail !== undefined ? { businessEmail: data.businessEmail?.trim() || null } : {}),
+    ...(data.gstRate !== undefined ? { gstRate: data.gstRate } : {}),
+    ...(data.serviceChargeRate !== undefined ? { serviceChargeRate: data.serviceChargeRate } : {}),
     ...(data.receiptFooter !== undefined ? { receiptFooter: data.receiptFooter?.trim() || null } : {}),
     ...(data.upiId !== undefined ? { upiId: data.upiId?.trim() || null } : {}),
     ...(data.defaultOpeningCash !== undefined ? { defaultOpeningCash: roundMoney(data.defaultOpeningCash) } : {}),

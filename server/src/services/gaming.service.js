@@ -6,6 +6,7 @@ import { calculateEqualPayerShares } from './bill-allocation.js'
 import { recalculateBillFinancials } from './bills.service.js'
 import { calculateSessionCharge, isPeakWindow } from './gaming-pricing.js'
 import { getBusinessSettings } from './settings.service.js'
+import { isAdminRole } from '../config/roles.js'
 
 const sessionInclude = {
   players: { orderBy: { createdAt: 'asc' } },
@@ -96,6 +97,28 @@ export async function updateResource(id, data, actorId) {
     entityType: 'GamingResource',
     entityId: resource.id,
     details: data,
+  })
+  return resource
+}
+
+export async function deleteResource(id, actorId) {
+  const resource = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "gaming_resources" WHERE "id" = ${id} FOR UPDATE`
+    const current = await tx.gamingResource.findUnique({ where: { id } })
+    if (!current) throw new HttpError(404, 'Gaming resource not found')
+    const activeSession = await tx.gamingSession.findFirst({
+      where: { resourceId: id, status: 'ACTIVE' },
+      select: { id: true },
+    })
+    if (activeSession) throw new HttpError(409, 'A resource with an active session cannot be deleted')
+    return tx.gamingResource.delete({ where: { id } })
+  })
+  await recordAuditLog({
+    actorId,
+    action: 'GAMING_RESOURCE_DELETED',
+    entityType: 'GamingResource',
+    entityId: id,
+    details: { name: resource.name, gameType: resource.gameType },
   })
   return resource
 }
@@ -361,14 +384,8 @@ export async function startSession(data, user) {
     }
   }
 
-  if (pkg?.maxPlayers && !pkg.extraPlayerApplies && data.players.length > pkg.maxPlayers) {
-    if (!data.allowPlayerOverride) {
-      throw new HttpError(400, `${pkg.name} allows at most ${pkg.maxPlayers} players. Enable management override to exceed this limit.`)
-    }
-    if (user.role !== 'ADMIN') {
-      throw new HttpError(403, 'Only an administrator can override the maximum player limit')
-    }
-  }
+  // Players beyond the package limit are always allowed; each extra player is
+  // billed at the package's extra-player rate (or the house default) at settlement.
 
   const now = new Date()
   const peakApplied = Boolean(pkg && pkg.peakPrice && isPeakWindow(now, settings))
@@ -415,10 +432,17 @@ export async function startSession(data, user) {
     if (data.billId) {
       targetTab = await tx.bill.findUnique({
         where: { id: data.billId },
-        include: { payers: true },
+        include: { payers: true, sessions: { select: { gameType: true } }, gamingSession: { select: { gameType: true } } },
       })
       if (!targetTab || targetTab.status === 'VOID') {
         throw new HttpError(400, 'Selected group tab is not available')
+      }
+      const tabGameSessions = [
+        ...(targetTab.sessions || []),
+        ...(targetTab.gamingSession ? [targetTab.gamingSession] : []),
+      ]
+      if (targetTab.tableId || !tabGameSessions.some((s) => s.gameType === data.gameType)) {
+        throw new HttpError(400, `Only groups that played ${data.gameType.toLowerCase()} can be attached here`)
       }
     }
 
@@ -450,7 +474,9 @@ export async function startSession(data, user) {
         allottedMinutesSnapshot: pkg?.durationMinutes || null,
         maxPlayersSnapshot: pkg?.maxPlayers || null,
         controllerCountSnapshot: pkg?.controllerCount || null,
-        extraPlayerChargeSnapshot: pkg?.extraPlayerApplies ? pkg.extraPlayerCharge : 0,
+        extraPlayerChargeSnapshot: Number(pkg?.extraPlayerCharge || 0) > 0
+          ? pkg.extraPlayerCharge
+          : (pkg?.maxPlayers ? 50 : 0),
         overtimeRateSnapshot: pkg?.overtimeRatePerInterval || null,
         overtimeIntervalSnapshot: pkg?.overtimeIntervalMinutes || settings.overtimeRoundingMinutes || 15,
         peakApplied,
@@ -533,8 +559,8 @@ export async function switchSessionGame(sessionId, { gameTitle, adminOverride },
     if (!adminOverride) {
       throw new HttpError(400, 'Only 1 game switch is allowed per session without administrator override')
     }
-    if (user.role !== 'ADMIN') {
-      throw new HttpError(403, 'Only an administrator can authorize additional PlayStation game switches')
+    if (!isAdminRole(user.role)) {
+      throw new HttpError(403, 'Only an owner or manager can authorize additional PlayStation game switches')
     }
   }
 
@@ -583,6 +609,69 @@ export async function addSessionExtraCharge(sessionId, { amount, reason }, user)
     entityType: 'GamingSession',
     entityId: sessionId,
     details: { amount, reason, nextTotal },
+  })
+
+  return updated
+}
+
+export async function addPlayerToSession(sessionId, { displayName, teamName = null, isResponsibleForCharge = false }, user) {
+  const trimmedName = displayName.trim()
+  const updated = await prisma.$transaction(async (tx) => {
+    const session = await tx.gamingSession.findUnique({
+      where: { id: sessionId },
+      include: { players: true, tab: { include: { payers: true } }, bill: { include: { payers: true } } },
+    })
+    if (!session) throw new HttpError(404, 'Gaming session not found')
+    if (session.status !== 'ACTIVE') {
+      throw new HttpError(400, 'Players can only be added to an active gaming session')
+    }
+    const duplicate = session.players.some(
+      (player) => player.displayName.trim().toLocaleLowerCase() === trimmedName.toLocaleLowerCase(),
+    )
+    if (duplicate) {
+      throw new HttpError(409, `${trimmedName} is already in this session`)
+    }
+
+    const targetTab = session.tab || session.bill
+    let billPayerId = null
+    if (targetTab) {
+      const existingPayer = targetTab.payers.find(
+        (payer) => payer.name.trim().toLocaleLowerCase() === trimmedName.toLocaleLowerCase(),
+      )
+      const payer = existingPayer || await tx.billPayer.create({
+        data: { billId: targetTab.id, name: trimmedName, allocated: 0 },
+      })
+      billPayerId = payer.id
+    }
+
+    await tx.gamingPlayer.create({
+      data: {
+        sessionId,
+        billPayerId,
+        displayName: trimmedName,
+        teamName: teamName || null,
+        isResponsibleForCharge: Boolean(isResponsibleForCharge),
+      },
+    })
+
+    const nextCount = session.players.length + 1
+    const maxPlayers = session.maxPlayersSnapshot ? Number(session.maxPlayersSnapshot) : null
+    await recordAuditLog({
+      actorId: user.id,
+      action: maxPlayers && nextCount > maxPlayers ? 'SESSION_EXTRA_PLAYER_ADDED' : 'SESSION_PLAYER_ADDED',
+      entityType: 'GamingSession',
+      entityId: sessionId,
+      details: {
+        displayName: trimmedName,
+        playerCount: nextCount,
+        maxPlayers,
+        extraPlayerChargeRate: maxPlayers && nextCount > maxPlayers
+          ? (toNumber(session.extraPlayerChargeSnapshot) > 0 ? toNumber(session.extraPlayerChargeSnapshot) : 50)
+          : 0,
+      },
+    }, tx)
+
+    return tx.gamingSession.findUnique({ where: { id: sessionId }, include: sessionInclude })
   })
 
   return updated
@@ -676,9 +765,9 @@ export async function endSession(sessionId, { notes, responsiblePlayerIds, extra
     if (calculation.extraPlayerCharge > 0) {
       billItems.push({
         type: 'GAMING',
-        description: `Extra player fee (${calculation.extraPlayers} × ₹${toNumber(existing.extraPlayerChargeSnapshot).toFixed(2)})`,
+        description: `Extra player fee (${calculation.extraPlayers} × ₹${calculation.extraPlayerRate.toFixed(2)})`,
         quantity: calculation.extraPlayers,
-        unitPrice: toNumber(existing.extraPlayerChargeSnapshot),
+        unitPrice: calculation.extraPlayerRate,
         lineTotal: calculation.extraPlayerCharge,
       })
     }
@@ -762,7 +851,7 @@ export async function endSession(sessionId, { notes, responsiblePlayerIds, extra
 
     const responsiblePayerIds = chosenPlayers.map((player) => player.billPayerId).filter(Boolean)
 
-    if (responsiblePlayerIds.length) {
+    if (responsiblePlayerIds?.length) {
       await tx.gamingPlayer.updateMany({
         where: { sessionId },
         data: { isResponsibleForCharge: false },

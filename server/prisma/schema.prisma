@@ -8,8 +8,11 @@ datasource db {
 }
 
 enum UserRole {
-  ADMIN
-  STAFF
+  OWNER
+  MANAGER
+  FRONT_DESK
+  WAITER
+  KITCHEN_STAFF
 }
 
 enum GameType {
@@ -97,32 +100,24 @@ enum OrderStatus {
   CANCELLED
 }
 
-enum InventoryMovementType {
-  STOCK_ADDITION
-  STOCK_DEDUCTION
-  DAMAGED
-  SALE
-  MANUAL_ADJUSTMENT
-}
-
 model User {
-  id               String          @id @default(cuid())
-  name             String
-  email            String          @unique
-  passwordHash     String
-  role             UserRole        @default(STAFF)
-  isActive         Boolean         @default(true)
-  createdAt        DateTime        @default(now())
-  updatedAt        DateTime        @updatedAt
-  createdSessions  GamingSession[] @relation("SessionCreatedBy")
-  createdBills     Bill[]          @relation("BillCreatedBy")
-  receivedPayments Payment[]       @relation("PaymentReceivedBy")
-  reversedPayments Payment[]       @relation("PaymentReversedBy")
-  createdExpenses  Expense[]       @relation("ExpenseCreatedBy")
-  updatedExpenses  Expense[]       @relation("ExpenseUpdatedBy")
-  dayClosings      DayClosing[]    @relation("ClosingCreatedBy")
-  auditLogs        AuditLog[]
-  createdReservations GamingReservation[] @relation("ReservationCreatedBy")
+  id                  String                      @id @default(cuid())
+  name                String
+  email               String                      @unique
+  passwordHash        String
+  role                UserRole                    @default(FRONT_DESK)
+  isActive            Boolean                     @default(true)
+  createdAt           DateTime                    @default(now())
+  updatedAt           DateTime                    @updatedAt
+  createdSessions     GamingSession[]             @relation("SessionCreatedBy")
+  createdBills        Bill[]                      @relation("BillCreatedBy")
+  receivedPayments    Payment[]                   @relation("PaymentReceivedBy")
+  reversedPayments    Payment[]                   @relation("PaymentReversedBy")
+  createdExpenses     Expense[]                   @relation("ExpenseCreatedBy")
+  updatedExpenses     Expense[]                   @relation("ExpenseUpdatedBy")
+  dayClosings         DayClosing[]                @relation("ClosingCreatedBy")
+  auditLogs           AuditLog[]
+  createdReservations GamingReservation[]         @relation("ReservationCreatedBy")
   startedMaintenances GamingResourceMaintenance[] @relation("MaintenanceStartedBy")
   endedMaintenances   GamingResourceMaintenance[] @relation("MaintenanceEndedBy")
 
@@ -148,17 +143,17 @@ model CafeTable {
 }
 
 model GamingResource {
-  id            String                       @id @default(cuid())
-  name          String                       @unique
-  gameType      GameType
-  displayOrder  Int                          @default(0)
-  status        GamingResourceStatus         @default(AVAILABLE)
-  isActive      Boolean                      @default(true)
-  createdAt     DateTime                     @default(now())
-  updatedAt     DateTime                     @updatedAt
-  sessions      GamingSession[]
-  reservations  GamingReservation[]
-  maintenances  GamingResourceMaintenance[]
+  id           String                      @id @default(cuid())
+  name         String                      @unique
+  gameType     GameType
+  displayOrder Int                         @default(0)
+  status       GamingResourceStatus        @default(AVAILABLE)
+  isActive     Boolean                     @default(true)
+  createdAt    DateTime                    @default(now())
+  updatedAt    DateTime                    @updatedAt
+  sessions     GamingSession[]
+  reservations GamingReservation[]
+  maintenances GamingResourceMaintenance[]
 
   @@index([gameType, isActive])
   @@map("gaming_resources")
@@ -204,48 +199,28 @@ model Category {
 }
 
 model Product {
-  id                  String                   @id @default(cuid())
+  id                  String      @id @default(cuid())
   categoryId          String
   name                String
   description         String?
-  isVeg               Boolean                  @default(false)
-  specialUntil        DateTime?                @db.Timestamp(3)
-  sku                 String?                  @unique
+  isVeg               Boolean     @default(false)
+  specialUntil        DateTime?   @db.Timestamp(3)
+  sku                 String?     @unique
   imageUrl            String?
-  price               Decimal                  @db.Decimal(12, 2)
-  costPrice           Decimal?                 @db.Decimal(12, 2)
-  stockTracked        Boolean                  @default(true)
-  stockQuantity       Int                      @default(0)
-  lowStockThreshold   Int                      @default(0)
-  publicOrderEnabled  Boolean                  @default(false)
-  counterOrderEnabled Boolean                  @default(true)
-  isActive            Boolean                  @default(true)
-  createdAt           DateTime                 @default(now())
-  updatedAt           DateTime                 @updatedAt
-  category            Category                 @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  price               Decimal     @db.Decimal(12, 2)
+  costPrice           Decimal?    @db.Decimal(12, 2)
+  publicOrderEnabled  Boolean     @default(false)
+  counterOrderEnabled Boolean     @default(true)
+  isActive            Boolean     @default(true)
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
+  category            Category    @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   billItems           BillItem[]
   orderItems          OrderItem[]
-  stockMovements      InventoryStockMovement[]
 
   @@index([categoryId, isActive])
   @@index([publicOrderEnabled, isActive])
   @@map("products")
-}
-
-model InventoryStockMovement {
-  id           String                @id @default(cuid())
-  productId    String
-  type         InventoryMovementType
-  quantity     Int
-  balanceAfter Int
-  reason       String?
-  supplierNote String?
-  createdById  String?
-  createdAt    DateTime              @default(now())
-  product      Product               @relation(fields: [productId], references: [id], onDelete: Restrict)
-
-  @@index([productId, createdAt])
-  @@map("inventory_stock_movements")
 }
 
 model GamingPricingRule {
@@ -316,21 +291,21 @@ model GamingSession {
 }
 
 model GamingReservation {
-  id            String                   @id @default(cuid())
-  resourceId    String
-  customerName  String
-  reservedFor   DateTime
+  id              String                  @id @default(cuid())
+  resourceId      String
+  customerName    String
+  reservedFor     DateTime
   durationMinutes Int
-  notes         String?
-  status        GamingReservationStatus  @default(RESERVED)
-  createdById   String
-  cancelledAt   DateTime?
-  startedAt     DateTime?
-  createdAt     DateTime                 @default(now())
-  updatedAt     DateTime                 @updatedAt
-  resource      GamingResource           @relation(fields: [resourceId], references: [id], onDelete: Cascade)
-  createdBy     User                     @relation("ReservationCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  session       GamingSession?
+  notes           String?
+  status          GamingReservationStatus @default(RESERVED)
+  createdById     String
+  cancelledAt     DateTime?
+  startedAt       DateTime?
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+  resource        GamingResource          @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  createdBy       User                    @relation("ReservationCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  session         GamingSession?
 
   @@index([resourceId, status, reservedFor])
   @@map("gaming_reservations")
@@ -484,7 +459,6 @@ model Order {
   attachedBillId String?
   reference      String?
   status         OrderStatus @default(PENDING)
-  stockDeducted  Boolean     @default(false)
   customerNote   String?
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
@@ -531,7 +505,7 @@ model Expense {
   id          String          @id @default(cuid())
   categoryId  String
   amount      Decimal         @db.Decimal(12, 2)
-  description String
+  description String?
   method      PaymentMethod
   spentAt     DateTime
   createdById String
@@ -586,8 +560,13 @@ model DayClosing {
 model BusinessSettings {
   id                          String   @id @default("default")
   businessName                String   @default("Cafe 147")
+  cafeTagline                 String?
   businessAddress             String?
+  businessCity                String?
   businessPhone               String?
+  businessEmail               String?
+  gstRate                     Decimal  @default(0) @db.Decimal(5, 2)
+  serviceChargeRate           Decimal  @default(0) @db.Decimal(5, 2)
   receiptFooter               String?
   upiId                       String?
   defaultOpeningCash          Decimal  @default(0) @db.Decimal(12, 2)

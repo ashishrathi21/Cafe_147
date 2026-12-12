@@ -28,7 +28,12 @@ export const patchExpenseCategory = asyncHandler(async (req, res) => {
 })
 
 export const getExpenses = asyncHandler(async (req, res) => {
-  const expenses = await listExpenses({ date: req.query.date, period: req.query.period })
+  const expenses = await listExpenses({
+    date: req.query.date,
+    period: req.query.period,
+    from: req.query.from,
+    to: req.query.to,
+  })
   res.json({ expenses })
 })
 

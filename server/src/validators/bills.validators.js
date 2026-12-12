@@ -39,12 +39,40 @@ export const assignBillItemPayersSchema = z.union([
   z.object({ splitPayerIds: z.array(z.string().min(1)).min(2) }).strict(),
 ])
 
+export const setBillSettlementSchema = z.discriminatedUnion('mode', [
+  z.object({
+    mode: z.literal('SINGLE'),
+    billPayerId: z.string().min(1),
+  }),
+  z.object({
+    mode: z.literal('EQUAL'),
+    splitPayerIds: z.array(z.string().min(1)).min(2),
+  }),
+  z.object({
+    mode: z.literal('CUSTOM'),
+    customShares: z.array(z.object({
+      billPayerId: z.string().min(1),
+      amount: z.coerce.number().min(0),
+    })).min(1),
+  }),
+])
+
 export const recordPaymentSchema = z.object({
   amount: z.coerce.number().positive(),
   method: z.enum(['CASH', 'UPI', 'CREDIT_CARD']),
   billPayerId: z.string().min(1).optional().nullable(),
   reference: z.string().trim().max(80).optional().nullable(),
   idempotencyKey: z.string().trim().min(8).max(100),
+})
+
+export const recordSplitPaymentsSchema = z.object({
+  billPayerId: z.string().min(1).optional().nullable(),
+  idempotencyKey: z.string().trim().min(8).max(90),
+  payments: z.array(z.object({
+    method: z.enum(['CASH', 'UPI', 'CREDIT_CARD']),
+    amount: z.coerce.number().positive(),
+    reference: z.string().trim().max(80).optional().nullable(),
+  })).min(1).max(3),
 })
 
 export const reversePaymentSchema = z.object({

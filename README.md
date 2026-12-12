@@ -6,7 +6,7 @@ Cafe 147 is a web-based management system for a gaming lounge and cafe. The proj
 
 - Staff sign-in with administrator/staff roles and protected sessions.
 - Live dashboard, gaming session timers and configurable rates.
-- Counter sales, customer QR ordering, product inventory and low-stock alerts.
+- Counter sales, customer QR ordering and menu management.
 - Bills, split payers, cash/UPI payments, reversals and voids.
 - Expense tracking, daily cash closing and staff account management.
 

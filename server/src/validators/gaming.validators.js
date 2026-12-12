@@ -137,6 +137,8 @@ export const sessionExtraChargeSchema = z.object({
   reason: z.string().trim().min(3).max(200),
 })
 
+export const addSessionPlayerSchema = playerInputSchema
+
 export const cancelSessionSchema = z.object({
   notes: z.string().trim().max(300).optional().nullable(),
 })

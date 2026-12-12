@@ -1,4 +1,4 @@
-import { createTable, listTables, regenerateTableCode, updateTable } from '../services/tables.service.js'
+import { createTable, deleteTable, listTables, regenerateTableCode, updateTable } from '../services/tables.service.js'
 import { asyncHandler } from '../utils/money.js'
 
 export const getTables = asyncHandler(async (_req, res) => {
@@ -18,5 +18,10 @@ export const patchTable = asyncHandler(async (req, res) => {
 
 export const postRegenerateTableCode = asyncHandler(async (req, res) => {
   const table = await regenerateTableCode(req.params.id, req.user.id)
+  res.json({ table })
+})
+
+export const deleteTableHandler = asyncHandler(async (req, res) => {
+  const table = await deleteTable(req.params.id, req.user.id)
   res.json({ table })
 })
