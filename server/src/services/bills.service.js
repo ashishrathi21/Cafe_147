@@ -11,6 +11,21 @@ import {
   hasUnassignedBillItems,
 } from "./bill-allocation.js";
 
+// Resolves the unit price and bill line description for a product, honouring
+// the pack/loose (single stick) choice used for cigarettes.
+export function resolveProductLine(product, variant) {
+  if (variant === "LOOSE") {
+    if (product.loosePrice === null || product.loosePrice === undefined) {
+      throw new HttpError(400, `${product.name} is not sold as a loose stick`);
+    }
+    return {
+      unitPrice: toNumber(product.loosePrice),
+      description: `${product.name} (Loose)`,
+    };
+  }
+  return { unitPrice: toNumber(product.price), description: product.name };
+}
+
 const billInclude = {
   table: { select: { id: true, tableNumber: true, name: true, code: true } },
   items: {
@@ -45,6 +60,7 @@ const billInclude = {
       status: true,
       startedAt: true,
       endedAt: true,
+      players: { select: { displayName: true } },
     },
   },
   sessions: {
@@ -57,6 +73,7 @@ const billInclude = {
       startedAt: true,
       endedAt: true,
       calculatedCharge: true,
+      players: { select: { displayName: true } },
     },
     orderBy: { startedAt: "asc" },
   },
@@ -197,6 +214,15 @@ export async function listBills({ status, source } = {}) {
   if (status) where.status = status;
   if (source) where.source = source;
 
+  // A tab for a game that is still running is not a bill yet — it only appears
+  // in the billing list once the session has been stopped.
+  where.NOT = {
+    OR: [
+      { sessions: { some: { status: "ACTIVE" } } },
+      { gamingSession: { is: { status: "ACTIVE" } } },
+    ],
+  };
+
   return prisma.bill.findMany({
     where,
     include: billInclude,
@@ -233,7 +259,7 @@ export async function addBillItem(billId, data, userId = null) {
       if (!product || !product.isActive)
         throw new HttpError(404, "Product not available");
 
-      const unitPrice = toNumber(product.price);
+      const { unitPrice, description } = resolveProductLine(product, data.variant);
       const lineTotal = roundMoney(unitPrice * qty);
       await tx.billItem.create({
         data: {
@@ -241,7 +267,7 @@ export async function addBillItem(billId, data, userId = null) {
           billPayerId: data.billPayerId || null,
           type: "PRODUCT",
           productId: product.id,
-          description: product.name,
+          description,
           quantity: qty,
           unitPrice,
           lineTotal,
@@ -284,35 +310,48 @@ export async function addBillItems(
     if (bill.status === "VOID")
       throw new HttpError(400, "Cannot add items to a voided bill");
 
-    const quantities = new Map();
+    // Pack and loose (single stick) sales of the same product stay on
+    // separate lines, so group by product + variant.
+    const lineMap = new Map();
     for (const item of items) {
-      quantities.set(
-        item.productId,
-        (quantities.get(item.productId) || 0) + item.quantity,
-      );
+      const variant = item.variant === "LOOSE" ? "LOOSE" : "PACK";
+      const key = `${item.productId}::${variant}`;
+      const existing = lineMap.get(key);
+      if (existing) existing.quantity += item.quantity;
+      else
+        lineMap.set(key, {
+          productId: item.productId,
+          variant,
+          quantity: item.quantity,
+        });
     }
+    const lines = [...lineMap.values()];
+    const productIds = [...new Set(lines.map((line) => line.productId))];
     const products = await tx.product.findMany({
-      where: { id: { in: [...quantities.keys()] }, isActive: true },
+      where: { id: { in: productIds }, isActive: true },
     });
     const productMap = new Map(
       products.map((product) => [product.id, product]),
     );
 
-    for (const [productId, quantity] of quantities) {
-      const product = productMap.get(productId);
+    for (const line of lines) {
+      const product = productMap.get(line.productId);
       if (!product)
         throw new HttpError(404, "One or more products are not available");
-      const unitPrice = toNumber(product.price);
+      const { unitPrice, description } = resolveProductLine(
+        product,
+        line.variant,
+      );
       await tx.billItem.create({
         data: {
           billId,
           billPayerId: billPayerId || null,
           type: "PRODUCT",
-          productId,
-          description: product.name,
-          quantity,
+          productId: line.productId,
+          description,
+          quantity: line.quantity,
           unitPrice,
-          lineTotal: roundMoney(unitPrice * quantity),
+          lineTotal: roundMoney(unitPrice * line.quantity),
         },
       });
     }

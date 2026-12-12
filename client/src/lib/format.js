@@ -19,13 +19,6 @@ export function formatDateTime(value) {
   })
 }
 
-export function formatDuration(ms) {
-  const totalMinutes = Math.max(0, Math.floor(ms / 60_000))
-  const hours = Math.floor(totalMinutes / 60)
-  const mins = totalMinutes % 60
-  return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`
-}
-
 export function formatElapsed(startedAt, nowMs = Date.now()) {
   const diffSec = Math.max(0, Math.floor((nowMs - new Date(startedAt).getTime()) / 1000))
   const hours = Math.floor(diffSec / 3600)
@@ -88,8 +81,9 @@ export function statusBadgeClass(status) {
     case 'REOPENED':
       return 'border-amber-500/30 bg-amber-500/15 text-amber-300'
     case 'PENDING':
-    case 'UNPAID':
       return 'border-sky-500/30 bg-sky-500/15 text-sky-300'
+    case 'UNPAID':
+      return 'border-orange-500/30 bg-orange-500/15 text-orange-300'
     case 'CANCELLED':
     case 'VOID':
     case 'REVERSED':
@@ -101,7 +95,7 @@ export function statusBadgeClass(status) {
 
 export function methodBadgeClass(method) {
   if (method === 'UPI') return 'border-blue-500/30 bg-blue-500/15 text-blue-300'
-  if (method === 'CREDIT_CARD') return 'border-violet-500/30 bg-violet-500/15 text-violet-300'
+  if (method === 'CREDIT_CARD') return 'border-fuchsia-500/30 bg-fuchsia-500/15 text-fuchsia-300'
   if (method === 'CASH') return 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
   return 'border-amber-500/30 bg-amber-500/15 text-amber-300'
 }

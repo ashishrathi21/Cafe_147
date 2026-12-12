@@ -8,7 +8,11 @@ export const downloadReport = asyncHandler(async (req, res) => {
     period: req.query.period,
     from: req.query.from,
     to: req.query.to,
-    format: req.query.format || 'xlsx',
+    method: req.query.method,
+    status: req.query.status,
+    tableId: req.query.tableId,
+    search: req.query.search,
+    expenseCategory: req.query.expenseCategory,
   })
   res.setHeader('Content-Disposition', `attachment; filename="${report.filename}"`)
   res.setHeader('Content-Type', report.mimeType)

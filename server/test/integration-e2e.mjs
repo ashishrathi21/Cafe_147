@@ -543,18 +543,7 @@ async function main() {
     assert.equal(closedTab.data.bill.status, "PAID");
     assert.ok(closedTab.data.bill.closedAt);
 
-    // 6. Reports Excel & CSV exports
-    const xlsxRes = await apiFetch(
-      baseUrl,
-      "/reports/overall/export?period=today&format=xlsx",
-      { cookie: adminCookie },
-    );
-    assert.equal(xlsxRes.status, 200);
-    assert.ok(
-      xlsxRes.data.slice(0, 2).toString() === "PK",
-      "Expected valid XLSX zip signature",
-    );
-
+    // 6. Reports CSV export (CSV is the only supported format)
     const csvRes = await apiFetch(
       baseUrl,
       "/reports/overall/export?period=today&format=csv",
@@ -562,8 +551,9 @@ async function main() {
     );
     assert.equal(csvRes.status, 200);
     assert.ok(
-      csvRes.data.toString().includes("BILL") ||
-        csvRes.data.toString().includes("TAB"),
+      csvRes.data.toString().includes("Cafe 147") ||
+        csvRes.data.toString().includes("Bill No"),
+      "Expected CSV report content",
     );
 
     console.log("ALL E2E INTEGRATION ASSERTIONS PASSED SUCCESSFULLY!");

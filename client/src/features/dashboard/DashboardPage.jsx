@@ -1,5 +1,5 @@
 import { ArrowRight, Coffee, Gamepad2, Receipt, Wallet } from "lucide-react";
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, getErrorMessage } from "../auth/api";
 import {
@@ -8,11 +8,16 @@ import {
   formatElapsed,
 } from "../../lib/format";
 import { useVisibleNowMs } from "../../hooks/useVisibleNowMs";
+import { ToastBridge } from "../../lib/toast";
 
-const CATEGORY_COLORS = ["#047857", "#1d4ed8", "#0f766e", "#b45309", "#dc2626"];
+// Kept in sync with the Owner Reports chart palette for a consistent look.
+const CATEGORY_COLORS = ["#22c55e", "#3b82f6", "#f59e0b", "#ef4444"];
 const RING_CIRCUMFERENCE = 2 * Math.PI * 39;
 
 const DoughnutChart = memo(function DoughnutChart({ categories, total }) {
+  const [hovered, setHovered] = useState(null);
+  const chartRef = useRef(null);
+
   const segments = categories.map((category, index) => {
     const segment =
       total > 0 ? (category.value / total) * RING_CIRCUMFERENCE : 0;
@@ -26,9 +31,59 @@ const DoughnutChart = memo(function DoughnutChart({ categories, total }) {
     return { ...category, segment, offset };
   });
 
+  function handlePointerMove(event) {
+    const node = chartRef.current;
+    if (!node || total <= 0) {
+      if (hovered) setHovered(null);
+      return;
+    }
+
+    const rect = node.getBoundingClientRect();
+    const dx = event.clientX - (rect.left + rect.width / 2);
+    const dy = event.clientY - (rect.top + rect.height / 2);
+    const radius = Math.hypot(dx, dy);
+    const ringRadius = rect.width * 0.39;
+
+    // Only react when the pointer is over the coloured ring, not the hole.
+    if (Math.abs(radius - ringRadius) > rect.width * 0.12) {
+      if (hovered) setHovered(null);
+      return;
+    }
+
+    const fromTop = ((Math.atan2(dy, dx) * 180) / Math.PI + 90 + 360) % 360;
+    const fraction = fromTop / 360;
+    let cumulative = 0;
+    let match = segments[segments.length - 1];
+
+    for (const segment of segments) {
+      const share = total > 0 ? segment.value / total : 0;
+      if (fraction >= cumulative && fraction < cumulative + share) {
+        match = segment;
+        break;
+      }
+      cumulative += share;
+    }
+
+    setHovered({
+      label: match.label,
+      value: match.value,
+      color: match.color,
+      share: total > 0 ? Math.round((match.value / total) * 100) : 0,
+      // Keep the popup inside the chart box near the edges.
+      x: Math.min(Math.max(event.clientX - rect.left, 46), rect.width - 46),
+      y: event.clientY - rect.top,
+      below: event.clientY - rect.top < rect.height / 2,
+    });
+  }
+
   return (
     <div className="flex flex-col items-center gap-5 sm:flex-row">
-      <div className="relative size-36 shrink-0">
+      <div
+        className="relative size-36 shrink-0"
+        onMouseLeave={() => setHovered(null)}
+        onMouseMove={handlePointerMove}
+        ref={chartRef}
+      >
         <svg
           aria-label={`Sales by category, total ${formatCurrency(total)}`}
           className="size-full -rotate-90"
@@ -40,20 +95,24 @@ const DoughnutChart = memo(function DoughnutChart({ categories, total }) {
             cy="50"
             fill="none"
             r="39"
-            stroke="#e5e7eb"
+            stroke="#1e293b"
             strokeWidth="13"
           />
           {segments.map((category) => (
             <circle
+              className="transition-[stroke-width,opacity] duration-150"
               key={category.label}
               cx="50"
               cy="50"
               fill="none"
+              opacity={
+                hovered && hovered.label !== category.label ? 0.35 : 1
+              }
               r="39"
               stroke={category.color}
               strokeDasharray={`${category.segment} ${RING_CIRCUMFERENCE - category.segment}`}
               strokeDashoffset={-category.offset}
-              strokeWidth="13"
+              strokeWidth={hovered?.label === category.label ? 15.5 : 13}
             />
           ))}
         </svg>
@@ -63,6 +122,32 @@ const DoughnutChart = memo(function DoughnutChart({ categories, total }) {
             {formatCurrency(total)}
           </span>
         </div>
+        {hovered && (
+          <div
+            className="pointer-events-none absolute z-20 min-w-[86px] rounded-lg border border-slate-700 bg-[#0b0f15] px-2.5 py-1.5 shadow-xl"
+            style={{
+              left: hovered.x,
+              top: hovered.y,
+              transform: hovered.below
+                ? "translate(-50%, 26%)"
+                : "translate(-50%, -160%)",
+            }}
+          >
+            <p className="flex items-center gap-1.5 text-[10px] font-medium text-slate-400">
+              <span
+                className="size-2 shrink-0 rounded-full"
+                style={{ backgroundColor: hovered.color }}
+              />
+              {hovered.label}
+            </p>
+            <p className="mt-0.5 text-xs font-bold text-white">
+              {formatCurrency(hovered.value)}
+              <span className="ml-1 font-medium text-slate-400">
+                {hovered.share}%
+              </span>
+            </p>
+          </div>
+        )}
       </div>
       <div className="w-full min-w-0 flex-1 space-y-2.5">
         {categories.map((category) => (
@@ -143,14 +228,7 @@ export default function DashboardPage() {
   }
 
   if (error) {
-    return (
-      <p
-        role="alert"
-        className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
-      >
-        {error}
-      </p>
-    );
+    return <ToastBridge error={error} />;
   }
 
   const {
@@ -173,8 +251,12 @@ export default function DashboardPage() {
       color: CATEGORY_COLORS[0],
     },
     {
-      label: "Food",
-      value: Number(todaySummary.foodSales || 0),
+      label: "Food & Snacks",
+      value: Number(
+        todaySummary.foodSnackSales ??
+          Number(todaySummary.foodSales || 0) +
+            Number(todaySummary.snackSales || 0),
+      ),
       color: CATEGORY_COLORS[1],
     },
     {
@@ -183,14 +265,9 @@ export default function DashboardPage() {
       color: CATEGORY_COLORS[2],
     },
     {
-      label: "Snacks",
-      value: Number(todaySummary.snackSales || 0),
-      color: CATEGORY_COLORS[3],
-    },
-    {
       label: "Cigarettes",
       value: Number(todaySummary.cigaretteSales || 0),
-      color: CATEGORY_COLORS[4],
+      color: CATEGORY_COLORS[3],
     },
   ];
 
@@ -304,14 +381,24 @@ export default function DashboardPage() {
                 <div
                   key={day.date}
                   className="flex h-full flex-1 flex-col items-center justify-end gap-2"
-                  title={`${day.date}: ${formatCurrency(value)}`}
                 >
-                  <div
-                    className="w-full max-w-10 rounded-t-lg bg-emerald-500/80 transition hover:bg-emerald-400"
-                    style={{
-                      height: `${Math.max(6, (value / maxTrend) * 120)}px`,
-                    }}
-                  />
+                  <div className="group relative flex w-full justify-center">
+                    <div
+                      className="w-full max-w-10 rounded-t-lg bg-emerald-500/80 transition-colors duration-150 group-hover:bg-emerald-400"
+                      style={{
+                        height: `${Math.max(6, (value / maxTrend) * 120)}px`,
+                      }}
+                    />
+                    <div className="pointer-events-none absolute bottom-full left-1/2 z-20 mb-2.5 -translate-x-1/2 whitespace-nowrap rounded-lg border border-slate-700 bg-[#0b0f15] px-2.5 py-1.5 text-center opacity-0 shadow-xl transition-opacity duration-150 group-hover:opacity-100">
+                      <p className="text-[10px] font-medium text-slate-400">
+                        {day.date}
+                      </p>
+                      <p className="mt-0.5 text-xs font-bold text-emerald-400">
+                        {formatCurrency(value)}
+                      </p>
+                      <span className="absolute left-1/2 top-full -mt-[5px] size-2 -translate-x-1/2 rotate-45 border-b border-r border-slate-700 bg-[#0b0f15]" />
+                    </div>
+                  </div>
                   <span className="text-xs text-slate-400">
                     {day.date.slice(5)}
                   </span>

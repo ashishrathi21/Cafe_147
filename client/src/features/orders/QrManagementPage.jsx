@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
 import { api, getErrorMessage } from '../auth/api'
 import { isAdminRole } from '../../lib/permissions'
+import { ToastBridge } from '../../lib/toast'
 
 const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 
@@ -168,8 +169,7 @@ export default function QrManagementPage() {
         </button>
       </header>
 
-      {error && <p role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{error}</p>}
-      {notice && <p role="status" className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">{notice}</p>}
+      <ToastBridge error={error} notice={notice} />
 
       {isAdmin && (
         <form className="grid gap-3 rounded-2xl border border-slate-800 bg-[#131820] p-5 sm:grid-cols-4" onSubmit={handleCreateTable}>

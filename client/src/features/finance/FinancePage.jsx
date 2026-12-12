@@ -4,6 +4,7 @@ import { useAuth } from '../auth/AuthContext'
 import { api, getErrorMessage } from '../auth/api'
 import { formatCurrency, formatDateTime, methodBadgeClass } from '../../lib/format'
 import { isAdminRole } from '../../lib/permissions'
+import { ToastBridge } from '../../lib/toast'
 
 function timestampAtBusinessDayStart(date, cutoffHour) {
   const [year, month, day] = date.split('-').map(Number)
@@ -97,16 +98,19 @@ export default function FinancePage() {
     setDownloading(true)
     setError('')
     try {
-      const params = new URLSearchParams({ format: 'xlsx', period: expensePeriod })
+      const params = new URLSearchParams({ format: 'csv', period: expensePeriod })
       if (expensePeriod === 'custom') {
         params.set('from', expenseFrom)
         params.set('to', expenseTo)
+      }
+      if (expenseCategory && expenseCategory !== 'all') {
+        params.set('expenseCategory', expenseCategory)
       }
       const response = await api.get(`/reports/expense/export?${params}`, { responseType: 'blob' })
       const url = window.URL.createObjectURL(response.data)
       const link = document.createElement('a')
       link.href = url
-      link.download = `cafe147-expenses-${expensePeriod}.xlsx`
+      link.download = `cafe147-expenses-${expensePeriod}.csv`
       document.body.appendChild(link)
       link.click()
       link.remove()
@@ -148,7 +152,7 @@ export default function FinancePage() {
               onClick={handleDownloadExpenses}
               type="button"
             >
-              <Download size={16} /> {downloading ? 'Preparing…' : 'Export Excel'}
+              <Download size={16} /> {downloading ? 'Preparing…' : 'Export CSV'}
             </button>
           )}
           <button
@@ -161,8 +165,7 @@ export default function FinancePage() {
         </div>
       </header>
 
-      {error && <p role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{error}</p>}
-      {notice && <p role="status" className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">{notice}</p>}
+      <ToastBridge error={error} notice={notice} />
 
       {showForm && (
         <section className="rounded-2xl border border-slate-800 bg-[#131820] p-6">
@@ -278,7 +281,7 @@ export default function FinancePage() {
           <span className="text-slate-300">Total: <strong className="text-white">{formatCurrency(totals.total)}</strong></span>
           <span className="text-emerald-400">Cash: <strong>{formatCurrency(totals.cash)}</strong></span>
           <span className="text-blue-400">UPI: <strong>{formatCurrency(totals.upi)}</strong></span>
-          <span className="text-violet-400">Card: <strong>{formatCurrency(totals.card)}</strong></span>
+          <span className="text-fuchsia-400">Card: <strong>{formatCurrency(totals.card)}</strong></span>
         </div>
       </div>
 

@@ -1043,6 +1043,20 @@ export async function seedDefaults() {
     sectionMap[section.name] = category.id;
   }
 
+  // Cigarettes live in a dedicated, QR-disabled category that stays out of the
+  // menu management screen and is sold only at the counter/POS.
+  await prisma.category.upsert({
+    where: { name: "Cigarettes" },
+    update: { type: "CIGARETTE", publicOrderEnabled: false },
+    create: {
+      name: "Cigarettes",
+      type: "CIGARETTE",
+      displayOrder: 99,
+      isActive: true,
+      publicOrderEnabled: false,
+    },
+  });
+
   for (const name of DEFAULT_EXPENSE_CATEGORIES) {
     await prisma.expenseCategory.upsert({
       where: { name },
@@ -1059,10 +1073,15 @@ async function syncMenuProducts(sectionMap) {
 
   // Remove previous menu items. Items already used in sales history are
   // archived instead of hard-deleted so bill/order history stays intact.
+  // Cigarette stock is managed separately and is never touched here.
   const existingProducts = await prisma.product.findMany({
-    include: { _count: { select: { billItems: true, orderItems: true } } },
+    include: {
+      _count: { select: { billItems: true, orderItems: true } },
+      category: { select: { type: true } },
+    },
   });
   for (const product of existingProducts) {
+    if (product.category?.type === "CIGARETTE") continue;
     if (product.sku && menuSkus.has(product.sku)) continue;
     if (product._count.billItems > 0 || product._count.orderItems > 0) {
       await prisma.product.update({
@@ -1080,9 +1099,13 @@ async function syncMenuProducts(sectionMap) {
 
   // Hide legacy categories that are no longer menu sections. Empty ones are
   // removed; ones kept alive by archived sales history are deactivated.
+  // The cigarette category is intentionally excluded so it survives re-seeds.
   const sectionNames = MENU_SECTIONS.map((section) => section.name);
   const staleCategories = await prisma.category.findMany({
-    where: { name: { notIn: sectionNames } },
+    where: {
+      name: { notIn: sectionNames },
+      type: { not: "CIGARETTE" },
+    },
     include: { _count: { select: { products: true } } },
   });
   for (const category of staleCategories) {

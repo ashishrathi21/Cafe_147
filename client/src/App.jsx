@@ -6,6 +6,7 @@ import LoginPage from "./features/auth/LoginPage";
 import ProtectedRoute from "./features/auth/ProtectedRoute";
 import AppShell from "./components/AppShell";
 import { canAccessPath, landingPath } from "./lib/permissions";
+import { Toaster } from "./lib/toast";
 import { SocketProvider } from "./realtime/SocketProvider";
 
 const BillsPage = lazy(() => import("./features/bills/BillsPage"));
@@ -121,6 +122,7 @@ export default function App() {
       <AuthProvider>
         <SocketProvider>
           <AppRoutes />
+          <Toaster />
         </SocketProvider>
       </AuthProvider>
     </BrowserRouter>

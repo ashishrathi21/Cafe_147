@@ -2,13 +2,13 @@ import { Download, Search } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { api, getErrorMessage } from '../auth/api'
 import { formatCurrency, formatDateTime, methodBadgeClass, statusBadgeClass } from '../../lib/format'
+import { ToastBridge } from '../../lib/toast'
 
 const CATEGORY_FILTERS = [
   ['ALL', 'All'],
   ['GAMING', 'Gaming'],
-  ['FOOD', 'Food'],
+  ['FOOD_SNACK', 'Food & Snacks'],
   ['BEVERAGE', 'Beverages'],
-  ['SNACK', 'Snacks'],
   ['CIGARETTE', 'Cigarettes'],
   ['OTHER', 'Other'],
 ]
@@ -23,9 +23,8 @@ const PERIODS = [
 
 const REPORT_CATEGORY = {
   GAMING: 'gaming',
-  FOOD: 'food',
+  FOOD_SNACK: 'food-snack',
   BEVERAGE: 'beverage',
-  SNACK: 'snack',
   CIGARETTE: 'cigarette',
   OTHER: 'other',
 }
@@ -94,6 +93,10 @@ export default function LedgerPage() {
         params.set('from', from)
         params.set('to', to)
       }
+      if (methodFilter) params.set('method', methodFilter)
+      if (statusFilter) params.set('status', statusFilter)
+      if (tableFilter) params.set('tableId', tableFilter)
+      if (search.trim()) params.set('search', search.trim())
       const response = await api.get(`/reports/${reportCategory}/export?${params}`, { responseType: 'blob' })
       const url = window.URL.createObjectURL(response.data)
       const link = document.createElement('a')
@@ -118,30 +121,22 @@ export default function LedgerPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white">Transaction Ledger</h1>
           <p className="mt-1 text-sm text-slate-400">
-            Searchable transaction history across Gaming, Food, Beverages, Snacks, and Cigarettes
+            Searchable transaction history across Gaming, Food &amp; Snacks, Beverages, and Cigarettes
           </p>
         </div>
         <div className="flex gap-2">
           <button
             className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
             disabled={Boolean(downloading)}
-            onClick={() => download('xlsx')}
-            type="button"
-          >
-            <Download size={16} /> {downloading === 'xlsx' ? 'Preparing…' : 'Excel'}
-          </button>
-          <button
-            className="rounded-xl border border-slate-700 bg-[#131820] px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
-            disabled={Boolean(downloading)}
             onClick={() => download('csv')}
             type="button"
           >
-            CSV
+            <Download size={16} /> {downloading === 'csv' ? 'Preparing…' : 'CSV'}
           </button>
         </div>
       </header>
 
-      {error && <p role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{error}</p>}
+      <ToastBridge error={error} />
 
       <section className="space-y-4 rounded-2xl border border-slate-800 bg-[#131820] p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -231,7 +226,7 @@ export default function LedgerPage() {
           ['Total Sales', ledger?.totalSales, 'text-white'],
           ['Cash', totals.CASH, 'text-emerald-400'],
           ['UPI', totals.UPI, 'text-blue-400'],
-          ['Credit Card', totals.CREDIT_CARD, 'text-violet-400'],
+          ['Credit Card', totals.CREDIT_CARD, 'text-fuchsia-400'],
           ['Outstanding', ledger?.outstanding, 'text-rose-400'],
         ].map(([label, val, color]) => (
           <div key={label} className="rounded-2xl border border-slate-800 bg-[#131820] p-4">

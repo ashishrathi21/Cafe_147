@@ -3,6 +3,7 @@ import { useAuth } from '../auth/AuthContext'
 import { api, getErrorMessage } from '../auth/api'
 import { formatDateTime } from '../../lib/format'
 import { ROLE_OPTIONS } from '../../lib/permissions'
+import { ToastBridge } from '../../lib/toast'
 
 const INITIAL_FORM = { name: '', email: '', password: '', role: 'FRONT_DESK' }
 
@@ -61,8 +62,7 @@ export default function TeamPage() {
         <p className="mt-1 text-sm text-slate-400">Create team accounts and assign each member a position</p>
       </header>
 
-      {error && <p role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{error}</p>}
-      {notice && <p role="status" className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">{notice}</p>}
+      <ToastBridge error={error} notice={notice} />
 
       <form autoComplete="off" className="grid gap-3 rounded-2xl border border-slate-800 bg-[#131820] p-6 sm:grid-cols-2 xl:grid-cols-5" onSubmit={handleCreateUser}>
         <h2 className="text-base font-semibold text-white sm:col-span-2 xl:col-span-5">Add Team Member</h2>

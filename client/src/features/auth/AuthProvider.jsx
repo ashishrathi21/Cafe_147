@@ -44,6 +44,15 @@ export function AuthProvider({ children }) {
     setUser(null)
   }, [])
 
+  // Drop back to the login screen when the session expires mid-use.
+  useEffect(() => {
+    const handleUnauthorized = () => setUser(null)
+    window.addEventListener('cafe147:unauthorized', handleUnauthorized)
+    return () => {
+      window.removeEventListener('cafe147:unauthorized', handleUnauthorized)
+    }
+  }, [])
+
   const value = useMemo(
     () => ({ user, loading, error, login, logout, refreshUser }),
     [user, loading, error, login, logout, refreshUser],

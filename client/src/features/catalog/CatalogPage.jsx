@@ -10,15 +10,22 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { api, getErrorMessage } from "../auth/api";
 import { formatCurrency } from "../../lib/format";
+import { ToastBridge } from "../../lib/toast";
 import DietMark from "../../components/DietMark";
 
+// Food and Snacks are managed as a single "Food & Snacks" type. Existing
+// SNACK categories keep working and simply display under this merged type.
+// Cigarettes are counter-only stock and are managed from the Counter / POS
+// page, so they are intentionally not offered here.
 const CATEGORY_TYPES = [
-  ["FOOD", "Food"],
+  ["FOOD", "Food & Snacks"],
   ["BEVERAGE", "Beverages"],
-  ["SNACK", "Snacks"],
-  ["CIGARETTE", "Cigarettes"],
   ["OTHER", "Other"],
 ];
+
+function categoryTypeValue(type) {
+  return type === "SNACK" ? "FOOD" : type;
+}
 
 const EMPTY_PRODUCT = {
   categoryId: "",
@@ -218,22 +225,7 @@ export default function CatalogPage() {
         </p>
       </header>
 
-      {error && (
-        <p
-          role="alert"
-          className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
-        >
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p
-          role="status"
-          className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300"
-        >
-          {notice}
-        </p>
-      )}
+      <ToastBridge error={error} notice={notice} />
 
       <div className="grid items-start gap-4 xl:grid-cols-[1fr_2fr]">
         {/* Category Management */}
@@ -288,7 +280,7 @@ export default function CatalogPage() {
                   onChange={(e) =>
                     setEditingCategory((c) => ({ ...c, type: e.target.value }))
                   }
-                  value={editingCategory.type}
+                  value={categoryTypeValue(editingCategory.type)}
                 >
                   {CATEGORY_TYPES.map(([val, label]) => (
                     <option key={val} value={val}>

@@ -25,7 +25,17 @@ export async function getDashboardOverview() {
         where: { status: { in: ["PENDING", "PREPARING"] } },
       }),
       prisma.bill.findMany({
-        where: { status: { in: ["UNPAID", "PARTIALLY_PAID"] } },
+        where: {
+          status: { in: ["UNPAID", "PARTIALLY_PAID"] },
+          // Running tabs are not payable bills yet — keep them out of the
+          // unpaid count until their session is stopped.
+          NOT: {
+            OR: [
+              { sessions: { some: { status: "ACTIVE" } } },
+              { gamingSession: { is: { status: "ACTIVE" } } },
+            ],
+          },
+        },
         select: { id: true, total: true, amountPaid: true },
       }),
       computeDaySummary(today),

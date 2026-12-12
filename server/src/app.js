@@ -1,6 +1,8 @@
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
+import rateLimit from "express-rate-limit";
+import helmet from "helmet";
 import { env } from "./config/env.js";
 import { errorHandler } from "./middleware/error-handler.js";
 import { requireSameOrigin } from "./middleware/require-same-origin.js";
@@ -21,6 +23,21 @@ import usersRoutes from "./routes/users.routes.js";
 export const app = express();
 
 app.disable("x-powered-by");
+
+// Behind a reverse proxy/load balancer (production), trust the first hop so
+// Express reports the real client IP for rate limiting and logs.
+if (env.NODE_ENV === "production") {
+  app.set("trust proxy", 1);
+}
+
+// Security headers. The API only serves JSON and the Socket.IO endpoint, so the
+// document-oriented CSP is not needed and is disabled to avoid interfering.
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginResourcePolicy: { policy: "cross-origin" },
+  }),
+);
 app.use(
   cors({
     origin: env.CLIENT_ORIGIN,
@@ -30,6 +47,20 @@ app.use(
 );
 app.use(express.json({ limit: "100kb" }));
 app.use(cookieParser());
+
+// Broad safety net against abusive traffic. Tighter limits are applied to the
+// sensitive endpoints (login, public ordering) further down.
+app.use(
+  "/api",
+  rateLimit({
+    windowMs: 60 * 1000,
+    limit: 600,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+    message: { error: "Too many requests. Please slow down and try again shortly." },
+  }),
+);
+
 app.use(requireSameOrigin);
 
 // Broadcast a generic change signal for every successful mutation so connected
@@ -42,7 +73,7 @@ app.use((req, res, next) => {
   ) {
     res.on("finish", () => {
       if (res.statusCode < 400) {
-        emitRealtime("data:changed", { method: req.method, path: req.path });
+        emitRealtime("data:changed", { at: Date.now() });
       }
     });
   }

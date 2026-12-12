@@ -1,4 +1,4 @@
-import { getItemCategoryType } from '../utils/category-type.js'
+import { getItemSalesBucket, getSalesBucketLabel } from '../utils/category-type.js'
 import { roundMoney, toNumber } from '../utils/money.js'
 
 function defaultBusinessDate(date) {
@@ -42,7 +42,7 @@ export function calculateReportSummary({
     if (bill.status === 'VOID') continue
     for (const item of bill.items) {
       const periodKey = getPeriodKey(item.createdAt || bill.createdAt, period, businessDateForInstant)
-      addToPeriod(sales, periodKey, getItemCategoryType(item), toNumber(item.lineTotal))
+      addToPeriod(sales, periodKey, getItemSalesBucket(item), toNumber(item.lineTotal))
     }
   }
 
@@ -88,7 +88,7 @@ export function calculateReportSummary({
       rows.push({
         Period: periodKey,
         Metric: 'Sales',
-        'Category Type': categoryType,
+        'Category Type': getSalesBucketLabel(categoryType),
         'Payment Method': '',
         Amount: amount,
       })

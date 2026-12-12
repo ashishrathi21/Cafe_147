@@ -7,11 +7,11 @@ export const getUsers = asyncHandler(async (req, res) => {
 })
 
 export const postUser = asyncHandler(async (req, res) => {
-  const user = await createUser(req.validatedBody)
+  const user = await createUser(req.validatedBody, req.user)
   res.status(201).json({ user })
 })
 
 export const patchUser = asyncHandler(async (req, res) => {
-  const user = await updateUser(req.params.id, req.validatedBody, req.user.id)
+  const user = await updateUser(req.params.id, req.validatedBody, req.user)
   res.json({ user })
 })

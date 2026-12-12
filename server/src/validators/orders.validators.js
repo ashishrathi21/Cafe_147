@@ -3,6 +3,7 @@ import { z } from 'zod'
 const orderItemSchema = z.object({
   productId: z.string().min(1),
   quantity: z.coerce.number().int().min(1).max(100),
+  variant: z.enum(['PACK', 'LOOSE']).optional(),
 })
 
 export const createOrderSchema = z.object({

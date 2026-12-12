@@ -10,9 +10,48 @@ function withCurrentMenuFlags(product, now = new Date()) {
   };
 }
 
+// Cigarettes are counter-only stock and are deliberately kept out of the menu
+// management screen, so they never appear in the regular catalog listings.
+const NOT_CIGARETTE = { type: { not: "CIGARETTE" } };
+
+// Single hidden category that owns every cigarette product. It is created on
+// demand and is always kept QR-disabled.
+export async function ensureCigaretteCategory() {
+  const existing = await prisma.category.findFirst({
+    where: {
+      OR: [{ type: "CIGARETTE" }, { name: "Cigarettes" }],
+    },
+    orderBy: { createdAt: "asc" },
+  });
+
+  if (existing) {
+    const alreadyHidden =
+      existing.type === "CIGARETTE" &&
+      existing.isActive &&
+      !existing.publicOrderEnabled;
+    if (alreadyHidden) return existing;
+    return prisma.category.update({
+      where: { id: existing.id },
+      data: { type: "CIGARETTE", isActive: true, publicOrderEnabled: false },
+    });
+  }
+
+  return prisma.category.create({
+    data: {
+      name: "Cigarettes",
+      type: "CIGARETTE",
+      displayOrder: 99,
+      isActive: true,
+      publicOrderEnabled: false,
+    },
+  });
+}
+
 export async function listCategories({ publicOnly = false } = {}) {
   return prisma.category.findMany({
-    where: publicOnly ? { isActive: true, publicOrderEnabled: true } : {},
+    where: publicOnly
+      ? { isActive: true, publicOrderEnabled: true }
+      : { ...NOT_CIGARETTE },
     orderBy: [{ displayOrder: "asc" }, { name: "asc" }],
     include: { _count: { select: { products: true } } },
   });
@@ -81,12 +120,18 @@ export async function listProducts({
   if (counterOnly) {
     where.isActive = true;
     where.counterOrderEnabled = true;
-    where.category = { is: { isActive: true } };
+    where.category = { is: { isActive: true, ...NOT_CIGARETTE } };
   }
   if (publicOnly) {
     where.publicOrderEnabled = true;
     where.isActive = true;
-    where.category = { is: { isActive: true, publicOrderEnabled: true } };
+    where.category = {
+      is: { isActive: true, publicOrderEnabled: true, ...NOT_CIGARETTE },
+    };
+  }
+  // Plain catalog listing (menu management): cigarettes are managed separately.
+  if (!counterOnly && !publicOnly) {
+    where.category = { is: { ...NOT_CIGARETTE } };
   }
 
   const products = await prisma.product.findMany({
@@ -224,4 +269,52 @@ export async function deleteOrArchiveProduct(id, actorId) {
     details: { name: existing.name },
   });
   return { deleted: true };
+}
+
+// ---- Cigarettes (counter-only stock, kept out of menu management) ----
+
+export async function listCigaretteProducts() {
+  const category = await ensureCigaretteCategory();
+  const products = await prisma.product.findMany({
+    where: { categoryId: category.id, isActive: true },
+    orderBy: { name: "asc" },
+  });
+  const now = new Date();
+  return products.map((product) => withCurrentMenuFlags(product, now));
+}
+
+export async function createCigaretteProduct(data, actorId) {
+  const category = await ensureCigaretteCategory();
+  return createProduct(
+    {
+      ...data,
+      categoryId: category.id,
+      isVeg: false,
+      isSpecial: false,
+      publicOrderEnabled: false,
+      counterOrderEnabled: true,
+    },
+    actorId,
+  );
+}
+
+async function assertCigaretteProduct(id) {
+  const existing = await prisma.product.findUnique({
+    where: { id },
+    include: { category: { select: { type: true } } },
+  });
+  if (!existing || existing.category?.type !== "CIGARETTE") {
+    throw new HttpError(404, "Cigarette product not found");
+  }
+  return existing;
+}
+
+export async function updateCigaretteProduct(id, data, actorId) {
+  await assertCigaretteProduct(id);
+  return updateProduct(id, data, actorId);
+}
+
+export async function deleteCigaretteProduct(id, actorId) {
+  await assertCigaretteProduct(id);
+  return deleteOrArchiveProduct(id, actorId);
 }

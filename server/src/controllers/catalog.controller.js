@@ -1,11 +1,15 @@
 import {
   createCategory,
+  createCigaretteProduct,
   createProduct,
   deleteCategory,
+  deleteCigaretteProduct,
   deleteOrArchiveProduct,
   listCategories,
+  listCigaretteProducts,
   listProducts,
   updateCategory,
+  updateCigaretteProduct,
   updateProduct,
 } from "../services/catalog.service.js";
 import { getBusinessSettings } from "../services/settings.service.js";
@@ -78,5 +82,29 @@ export const patchProduct = asyncHandler(async (req, res) => {
 
 export const removeProduct = asyncHandler(async (req, res) => {
   const result = await deleteOrArchiveProduct(req.params.id, req.user.id);
+  res.json(result);
+});
+
+export const getCigarettes = asyncHandler(async (req, res) => {
+  const products = await listCigaretteProducts();
+  res.json({ products });
+});
+
+export const postCigarette = asyncHandler(async (req, res) => {
+  const product = await createCigaretteProduct(req.validatedBody, req.user.id);
+  res.status(201).json({ product });
+});
+
+export const patchCigarette = asyncHandler(async (req, res) => {
+  const product = await updateCigaretteProduct(
+    req.params.id,
+    req.validatedBody,
+    req.user.id,
+  );
+  res.json({ product });
+});
+
+export const removeCigarette = asyncHandler(async (req, res) => {
+  const result = await deleteCigaretteProduct(req.params.id, req.user.id);
   res.json(result);
 });

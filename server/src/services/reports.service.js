@@ -1,9 +1,12 @@
-import XLSX from "xlsx";
 import { prisma } from "../config/database.js";
 import { env } from "../config/env.js";
 import { HttpError } from "../utils/http-error.js";
 import { roundMoney, toNumber } from "../utils/money.js";
-import { getItemCategoryType } from "../utils/category-type.js";
+import {
+  categorySlugToBucket,
+  getItemSalesBucket,
+  getSalesBucketLabel,
+} from "../utils/category-type.js";
 import { getBusinessDate, getBusinessPeriodBounds } from "../utils/time.js";
 import {
   calculateReportSummary,
@@ -25,19 +28,44 @@ const DATE_FORMAT = new Intl.DateTimeFormat("en-CA", { timeZone: "UTC" });
 const SALES_CATEGORIES = new Set([
   "overall",
   "gaming",
-  "food",
+  "food-snack",
   "beverage",
-  "snack",
   "cigarette",
   "other",
 ]);
 
-const CATEGORY_TITLES = {
+const REPORT_TITLES = {
+  overall: "Overall Sales",
+  gaming: "Gaming Sales",
+  "food-snack": "Food & Snacks Sales",
+  beverage: "Beverage Sales",
+  cigarette: "Cigarette Sales",
+  other: "Other Sales",
   expense: "Expenses",
   payment: "Payment Collections",
   outstanding: "Outstanding",
   closing: "Day Closings",
 };
+
+const PAYMENT_METHOD_LABELS = {
+  CASH: "Cash",
+  UPI: "UPI",
+  CREDIT_CARD: "Card",
+};
+
+function periodLabel(period) {
+  return (
+    {
+      today: "Today",
+      week: "This Week",
+      month: "This Month",
+      year: "This Year",
+      custom: "Custom Range",
+    }[period] ||
+    period ||
+    "Custom Range"
+  );
+}
 
 function formatStamp(value) {
   if (!value) return "";
@@ -51,14 +79,51 @@ function formatDay(value) {
   return Number.isNaN(date.getTime()) ? "" : DATE_FORMAT.format(date);
 }
 
-function salesDetailRows(bills, categoryFilter) {
+function methodLabel(method) {
+  return PAYMENT_METHOD_LABELS[method] || method;
+}
+
+function rowsToAoa(rows) {
+  const headers = [];
+  for (const row of rows) {
+    for (const key of Object.keys(row)) {
+      if (!headers.includes(key)) headers.push(key);
+    }
+  }
+  return [
+    headers,
+    ...rows.map((row) => headers.map((header) => row[header] ?? "")),
+  ];
+}
+
+function csvCell(value) {
+  const text = value === null || value === undefined ? "" : String(value);
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function aoaToCsv(aoa) {
+  return aoa.map((row) => row.map(csvCell).join(",")).join("\r\n");
+}
+
+function filterSearchText(row) {
+  return [
+    row["Bill No"],
+    row.Table,
+    row.Item,
+    row.Description,
+    row.Payer,
+    row.Category,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+}
+
+function salesDetailRows(bills, bucket, { method, search } = {}) {
+  const query = search ? search.trim().toLowerCase() : "";
   return bills.flatMap((bill) =>
     bill.items
-      .filter(
-        (item) =>
-          !categoryFilter ||
-          getItemCategoryType(item).toLowerCase() === categoryFilter,
-      )
+      .filter((item) => !bucket || getItemSalesBucket(item) === bucket)
       .map((item) => {
         const payerNames = item.billPayer
           ? [item.billPayer.name]
@@ -70,7 +135,8 @@ function salesDetailRows(bills, categoryFilter) {
           Category:
             item.type === "GAMING"
               ? "Gaming"
-              : item.product?.category?.name || "Other",
+              : item.product?.category?.name ||
+                getSalesBucketLabel(getItemSalesBucket(item)),
           Item: item.description,
           Qty: toNumber(item.quantity),
           "Amount (₹)": toNumber(item.lineTotal),
@@ -83,7 +149,11 @@ function salesDetailRows(bills, categoryFilter) {
           Status: bill.status,
         };
       }),
-  );
+  ).filter((row) => {
+    if (method && !String(row["Payment Method"]).includes(method)) return false;
+    if (query && !filterSearchText(row).includes(query)) return false;
+    return true;
+  });
 }
 
 function paymentRows(payments) {
@@ -234,9 +304,8 @@ export async function getLedgerData({
 
   const categoryTotals = {
     GAMING: 0,
-    FOOD: 0,
+    FOOD_SNACK: 0,
     BEVERAGE: 0,
-    SNACK: 0,
     CIGARETTE: 0,
     OTHER: 0,
   };
@@ -245,7 +314,7 @@ export async function getLedgerData({
 
   let rows = bills.flatMap((bill) =>
     bill.items.map((item) => {
-      const categoryType = getItemCategoryType(item);
+      const categoryType = getItemSalesBucket(item);
       const amount = toNumber(item.lineTotal);
       categoryTotals[categoryType] = roundMoney(
         (categoryTotals[categoryType] || 0) + amount,
@@ -332,21 +401,18 @@ export async function getLedgerData({
   };
 }
 
-export async function generateReport({ category, period, from, to, format }) {
-  const allowed = [
-    "overall",
-    "gaming",
-    "food",
-    "beverage",
-    "snack",
-    "cigarette",
-    "other",
-    "expense",
-    "payment",
-    "outstanding",
-    "closing",
-  ];
-  if (!allowed.includes(category))
+export async function generateReport({
+  category,
+  period,
+  from,
+  to,
+  method,
+  status,
+  tableId,
+  search,
+  expenseCategory,
+}) {
+  if (!Object.prototype.hasOwnProperty.call(REPORT_TITLES, category))
     throw new HttpError(400, "Unknown report category");
   let reportBounds;
   try {
@@ -372,7 +438,8 @@ export async function generateReport({ category, period, from, to, format }) {
   ] = await Promise.all([
     prisma.bill.findMany({
       where: {
-        status: { not: "VOID" },
+        status: status || { not: "VOID" },
+        ...(tableId ? { tableId } : {}),
         items: { some: { createdAt: dateRange } },
       },
       include: {
@@ -404,7 +471,7 @@ export async function generateReport({ category, period, from, to, format }) {
       orderBy: { createdAt: "asc" },
     }),
     prisma.payment.findMany({
-      where: { createdAt: dateRange },
+      where: { createdAt: dateRange, ...(method ? { method } : {}) },
       include: {
         bill: { select: { billNumber: true, status: true } },
         billPayer: { select: { name: true } },
@@ -424,7 +491,10 @@ export async function generateReport({ category, period, from, to, format }) {
       orderBy: { reversedAt: "asc" },
     }),
     prisma.expense.findMany({
-      where: { spentAt: dateRange },
+      where: {
+        spentAt: dateRange,
+        ...(expenseCategory ? { categoryId: expenseCategory } : {}),
+      },
       include: { category: true, createdBy: { select: { name: true } } },
       orderBy: { spentAt: "asc" },
     }),
@@ -444,13 +514,43 @@ export async function generateReport({ category, period, from, to, format }) {
     businessDateForInstant: (date) =>
       getBusinessDate(date, env.BUSINESS_DAY_CUTOFF_HOUR),
   });
+  const bucket = categorySlugToBucket(category);
   const exceptions = voidAndReversalRows(voidBills, reversedPayments);
   let detailRows;
+  let financeSummaryRows;
 
   if (category === "expense") {
     detailRows = expenseDetailRows(expenses);
+    financeSummaryRows = [
+      ["Metric", "Value"],
+      [
+        "Total Expenses (₹)",
+        roundMoney(
+          expenses.reduce((sum, expense) => sum + toNumber(expense.amount), 0),
+        ),
+      ],
+      ["Entries", expenses.length],
+    ];
   } else if (category === "payment") {
     detailRows = paymentRows(payments);
+    const collected = { CASH: 0, UPI: 0, CREDIT_CARD: 0 };
+    for (const payment of payments) {
+      if (payment.status !== "SUCCEEDED" || payment.bill?.status === "VOID")
+        continue;
+      collected[payment.method] = roundMoney(
+        (collected[payment.method] || 0) + toNumber(payment.amount),
+      );
+    }
+    financeSummaryRows = [
+      ["Metric", "Value"],
+      ["Cash (₹)", collected.CASH],
+      ["UPI (₹)", collected.UPI],
+      ["Card (₹)", collected.CREDIT_CARD],
+      [
+        "Total Collected (₹)",
+        roundMoney(collected.CASH + collected.UPI + collected.CREDIT_CARD),
+      ],
+    ];
   } else if (category === "outstanding") {
     detailRows = outstandingBills.map((bill) => ({
       Date: formatStamp(bill.createdAt),
@@ -463,6 +563,20 @@ export async function generateReport({ category, period, from, to, format }) {
       Staff: bill.createdBy.name,
       Status: bill.status,
     }));
+    financeSummaryRows = [
+      ["Metric", "Value"],
+      [
+        "Total Outstanding (₹)",
+        roundMoney(
+          outstandingBills.reduce(
+            (sum, bill) =>
+              sum + Math.max(0, toNumber(bill.total) - toNumber(bill.amountPaid)),
+            0,
+          ),
+        ),
+      ],
+      ["Open Bills", outstandingBills.length],
+    ];
   } else if (category === "closing") {
     const closingDateRange = {
       gte: new Date(
@@ -478,62 +592,80 @@ export async function generateReport({ category, period, from, to, format }) {
       orderBy: { businessDate: "asc" },
     });
     detailRows = closingDetailRows(closings);
+    financeSummaryRows = [
+      ["Metric", "Value"],
+      ["Day Closings", closings.length],
+      [
+        "Total Sales (₹)",
+        roundMoney(
+          closings.reduce((sum, closing) => sum + toNumber(closing.totalSales), 0),
+        ),
+      ],
+    ];
   } else {
-    detailRows = salesDetailRows(
-      bills,
-      category === "overall" ? null : category,
-    );
+    detailRows = salesDetailRows(bills, bucket, { method, search });
+  }
+
+  // Report header block: title, period and every filter that shaped the export.
+  const appliedFilters = [];
+  if (method) appliedFilters.push(["Payment Method", methodLabel(method)]);
+  if (status) appliedFilters.push(["Bill Status", status]);
+  if (tableId) {
+    const table = await prisma.table.findUnique({
+      where: { id: tableId },
+      select: { name: true },
+    });
+    appliedFilters.push(["Table", table?.name || tableId]);
+  }
+  if (search) appliedFilters.push(["Search", search]);
+  if (expenseCategory) {
+    const expenseCat = await prisma.expenseCategory.findUnique({
+      where: { id: expenseCategory },
+      select: { name: true },
+    });
+    appliedFilters.push(["Expense Category", expenseCat?.name || expenseCategory]);
+  }
+
+  const infoRows = [
+    ["Cafe 147 — Business Report"],
+    [],
+    ["Report", REPORT_TITLES[category]],
+    ["Generated On", formatStamp(new Date())],
+    ["Period", periodLabel(period)],
+    ["From", formatDay(start)],
+    ["To", formatDay(end)],
+    [],
+    ["Applied Filters", ""],
+  ];
+  if (appliedFilters.length) {
+    for (const [label, value] of appliedFilters) infoRows.push([label, value]);
+  } else {
+    infoRows.push(["None", ""]);
   }
 
   const isSalesCategory = SALES_CATEGORIES.has(category);
-  const sheetTitle = isSalesCategory ? "Sales Detail" : CATEGORY_TITLES[category];
   const detailSheetRows = detailRows.length
     ? detailRows
     : [{ Date: "", Note: "No records found for this period." }];
+  const summaryAoa = isSalesCategory ? rowsToAoa(summaryRows) : financeSummaryRows;
   const csvDetailRows = isSalesCategory
     ? [...detailRows, ...exceptions]
     : detailRows;
 
-  const normalizedFormat = format === "csv" ? "csv" : "xlsx";
-  if (normalizedFormat === "csv") {
-    const csvWorkbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(
-      csvWorkbook,
-      XLSX.utils.json_to_sheet(csvDetailRows.length ? csvDetailRows : detailSheetRows),
-      sheetTitle,
-    );
-    return {
-      buffer: XLSX.write(csvWorkbook, { bookType: "csv", type: "buffer" }),
-      filename: `cafe147-${category}-${getBusinessDate(new Date(), env.BUSINESS_DAY_CUTOFF_HOUR)}.csv`,
-      mimeType: "text/csv; charset=utf-8",
-    };
-  }
+  const reportAoa = [
+    ...infoRows,
+    [],
+    ["Summary"],
+    ...summaryAoa,
+    [],
+    ["Details"],
+    ...rowsToAoa(csvDetailRows.length ? csvDetailRows : detailSheetRows),
+  ];
 
-  const workbook = XLSX.utils.book_new();
-  if (isSalesCategory) {
-    XLSX.utils.book_append_sheet(
-      workbook,
-      XLSX.utils.json_to_sheet(summaryRows),
-      "Summary",
-    );
-  }
-  XLSX.utils.book_append_sheet(
-    workbook,
-    XLSX.utils.json_to_sheet(detailSheetRows),
-    sheetTitle,
-  );
-  if (isSalesCategory && exceptions.length) {
-    XLSX.utils.book_append_sheet(
-      workbook,
-      XLSX.utils.json_to_sheet(exceptions),
-      "Voids & Reversals",
-    );
-  }
-
+  // CSV only. A BOM is prepended so Excel opens the ₹ amounts correctly.
   return {
-    buffer: XLSX.write(workbook, { bookType: "xlsx", type: "buffer" }),
-    filename: `cafe147-${category}-${getBusinessDate(new Date(), env.BUSINESS_DAY_CUTOFF_HOUR)}.xlsx`,
-    mimeType:
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from(`\uFEFF${aoaToCsv(reportAoa)}`, "utf8"),
+    filename: `cafe147-${category}-${getBusinessDate(new Date(), env.BUSINESS_DAY_CUTOFF_HOUR)}.csv`,
+    mimeType: "text/csv; charset=utf-8",
   };
 }

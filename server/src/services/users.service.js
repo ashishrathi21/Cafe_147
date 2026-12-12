@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs'
 import { prisma } from '../config/database.js'
+import { ROLES } from '../config/roles.js'
 import { HttpError } from '../utils/http-error.js'
 
 const userSelect = {
@@ -11,6 +12,12 @@ const userSelect = {
   createdAt: true,
 }
 
+function assertCanAssignRole(actor, role) {
+  if (role === ROLES.OWNER && actor.role !== ROLES.OWNER) {
+    throw new HttpError(403, 'Only an owner can grant the owner role')
+  }
+}
+
 export async function listUsers() {
   return prisma.user.findMany({
     select: userSelect,
@@ -18,11 +25,13 @@ export async function listUsers() {
   })
 }
 
-export async function createUser(data) {
+export async function createUser(data, actor) {
   const existing = await prisma.user.findUnique({ where: { email: data.email } })
   if (existing) {
     throw new HttpError(409, 'A staff account with this email already exists')
   }
+
+  assertCanAssignRole(actor, data.role)
 
   return prisma.user.create({
     data: {
@@ -35,9 +44,16 @@ export async function createUser(data) {
   })
 }
 
-export async function updateUser(id, data, actorId) {
-  if (id === actorId && data.isActive === false) {
+export async function updateUser(id, data, actor) {
+  if (id === actor.id && data.isActive === false) {
     throw new HttpError(400, 'You cannot deactivate your own account')
+  }
+
+  if (data.role && data.role !== actor.role) {
+    if (id === actor.id) {
+      throw new HttpError(400, 'You cannot change your own role')
+    }
+    assertCanAssignRole(actor, data.role)
   }
 
   return prisma.user.update({

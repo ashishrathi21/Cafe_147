@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { ArrowRight, ShieldCheck } from "lucide-react";
 import { getErrorMessage } from "./api";
 import { useAuth } from "./AuthContext";
+import { ToastBridge } from "../../lib/toast";
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -109,14 +110,7 @@ export default function LoginPage() {
               />
             </label>
 
-            {error && (
-              <p
-                role="alert"
-                className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
-              >
-                {error}
-              </p>
-            )}
+            <ToastBridge error={error} />
 
             <button
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-3.5 text-sm font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-60"

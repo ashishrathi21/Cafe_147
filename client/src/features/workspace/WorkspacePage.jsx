@@ -2,6 +2,7 @@ import { LogOut, ShieldCheck } from 'lucide-react'
 import { useState } from 'react'
 import { useAuth } from '../auth/AuthContext'
 import { getErrorMessage } from '../auth/api'
+import { ToastBridge } from '../../lib/toast'
 
 export default function WorkspacePage() {
   const { user, logout } = useAuth()
@@ -48,7 +49,7 @@ export default function WorkspacePage() {
       </header>
 
       <section className="mx-auto max-w-5xl px-6 py-12 sm:px-10">
-        {error && <p role="alert" className="mb-5 rounded-lg bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
+        <ToastBridge error={error} />
         <div className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm sm:p-10">
           <div className="mb-5 grid size-12 place-items-center rounded-2xl bg-emerald-50 text-emerald-700">
             <ShieldCheck size={24} />

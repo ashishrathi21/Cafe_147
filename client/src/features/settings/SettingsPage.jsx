@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import banner from '../../assets/banner.webp'
 import cafeLogo from '../../assets/Cafe_Logo.jpg'
 import { api, getErrorMessage } from '../auth/api'
+import { ToastBridge, toast } from '../../lib/toast'
 
 const TABS = [
   { id: 'cafe', label: 'Cafe Profile' },
@@ -72,7 +73,7 @@ export default function SettingsPage() {
   }
 
   function handleDeleteAccount() {
-    window.alert('Delete Account is currently disabled in this build. Please contact support to remove your restaurant.')
+    toast.info('Delete Account is currently disabled in this build. Please contact support to remove your restaurant.')
   }
 
   async function savePackage(pkg) {
@@ -151,8 +152,7 @@ export default function SettingsPage() {
         </p>
       </header>
 
-      {error && <p role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{error}</p>}
-      {notice && <p role="status" className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">{notice}</p>}
+      <ToastBridge error={error} notice={notice} />
 
       <div className="flex flex-wrap gap-6 border-b border-slate-800">
         {TABS.map((tab) => (

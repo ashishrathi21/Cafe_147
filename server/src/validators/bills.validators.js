@@ -14,6 +14,7 @@ export const updateTabSchema = z.object({
 export const addBillItemSchema = z.object({
   type: z.enum(['PRODUCT', 'ADJUSTMENT']).default('PRODUCT'),
   productId: z.string().min(1).optional(),
+  variant: z.enum(['PACK', 'LOOSE']).optional(),
   description: z.string().trim().min(1).max(120).optional(),
   quantity: z.coerce.number().positive(),
   unitPrice: z.coerce.number().optional(),
@@ -24,6 +25,7 @@ export const addBillItemsSchema = z.object({
   items: z.array(z.object({
     productId: z.string().min(1),
     quantity: z.coerce.number().int().min(1).max(100),
+    variant: z.enum(['PACK', 'LOOSE']).optional(),
   })).min(1).max(100),
   billPayerId: z.string().min(1).optional().nullable(),
 })

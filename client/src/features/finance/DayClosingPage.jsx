@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext'
 import { api, getErrorMessage } from '../auth/api'
 import { formatCurrency, statusBadgeClass } from '../../lib/format'
 import { isAdminRole } from '../../lib/permissions'
+import { ToastBridge } from '../../lib/toast'
 
 export default function DayClosingPage() {
   const { user } = useAuth()
@@ -96,7 +97,7 @@ export default function DayClosingPage() {
     setError('')
     try {
       const params = new URLSearchParams({
-        format: 'xlsx',
+        format: 'csv',
         period: 'custom',
         from: summary.businessDate,
         to: summary.businessDate,
@@ -105,7 +106,7 @@ export default function DayClosingPage() {
       const url = window.URL.createObjectURL(response.data)
       const link = document.createElement('a')
       link.href = url
-      link.download = `cafe147-day-close-${summary.businessDate}.xlsx`
+      link.download = `cafe147-day-close-${summary.businessDate}.csv`
       document.body.appendChild(link)
       link.click()
       link.remove()
@@ -148,14 +149,13 @@ export default function DayClosingPage() {
               onClick={handleDownloadDayReport}
               type="button"
             >
-              <Download size={16} /> {downloading ? 'Preparing…' : 'Day Excel'}
+              <Download size={16} /> {downloading ? 'Preparing…' : 'Day CSV'}
             </button>
           )}
         </div>
       </header>
 
-      {error && <p role="alert" className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">{error}</p>}
-      {notice && <p role="status" className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-300">{notice}</p>}
+      <ToastBridge error={error} notice={notice} />
 
       {loading || !summary ? (
         <p className="text-sm text-slate-400">Calculating daily summary…</p>
@@ -185,18 +185,21 @@ export default function DayClosingPage() {
           {/* 1. Sales Summary */}
           <section className="rounded-2xl border border-slate-800 bg-[#131820] p-6">
             <h2 className="mb-4 text-base font-semibold text-white">1. Sales Summary</h2>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
               {[
                 ['Gaming', summary.gamingSales],
-                ['Food', summary.foodSales],
+                [
+                  'Food & Snacks',
+                  summary.foodSnackSales ??
+                    Number(summary.foodSales || 0) + Number(summary.snackSales || 0),
+                ],
                 ['Beverages', summary.beverageSales],
-                ['Snacks', summary.snackSales],
                 ['Cigarettes', summary.cigaretteSales],
                 ['Total Sales', summary.totalSales],
               ].map(([label, val], idx) => (
-                <div key={label} className={`rounded-xl border p-4 ${idx === 5 ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-slate-800 bg-[#0b0f15]'}`}>
+                <div key={label} className={`rounded-xl border p-4 ${idx === 4 ? 'border-emerald-500/40 bg-emerald-500/10' : 'border-slate-800 bg-[#0b0f15]'}`}>
                   <p className="text-xs text-slate-400">{label}</p>
-                  <p className={`mt-1 text-lg font-bold ${idx === 5 ? 'text-emerald-400' : 'text-white'}`}>{formatCurrency(val)}</p>
+                  <p className={`mt-1 text-lg font-bold ${idx === 4 ? 'text-emerald-400' : 'text-white'}`}>{formatCurrency(val)}</p>
                 </div>
               ))}
             </div>
@@ -217,7 +220,7 @@ export default function DayClosingPage() {
                 </div>
                 <div className="rounded-xl border border-slate-800 bg-[#0b0f15] p-3.5">
                   <p className="text-xs text-slate-400">Credit Card</p>
-                  <p className="mt-1 text-base font-bold text-violet-400">{formatCurrency(summary.cardCollected)}</p>
+                  <p className="mt-1 text-base font-bold text-fuchsia-400">{formatCurrency(summary.cardCollected)}</p>
                 </div>
                 <div className="rounded-xl border border-slate-800 bg-[#0b0f15] p-3.5">
                   <p className="text-xs text-slate-400">Outstanding</p>
@@ -250,7 +253,7 @@ export default function DayClosingPage() {
                 </div>
                 <div className="rounded-xl border border-slate-800 bg-[#0b0f15] p-3.5">
                   <p className="text-xs text-slate-400">Card Exp.</p>
-                  <p className="mt-1 text-base font-bold text-violet-300">{formatCurrency(summary.cardExpenses)}</p>
+                  <p className="mt-1 text-base font-bold text-fuchsia-300">{formatCurrency(summary.cardExpenses)}</p>
                 </div>
                 <div className="rounded-xl border border-slate-800 bg-[#0b0f15] p-3.5">
                   <p className="text-xs text-slate-400">Total ({summary.expenseCount})</p>

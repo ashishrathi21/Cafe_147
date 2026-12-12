@@ -2,6 +2,7 @@ import { Check, ChefHat, Clock, Loader2, Receipt } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, getErrorMessage } from "../auth/api";
 import { formatCurrency } from "../../lib/format";
+import { ToastBridge } from "../../lib/toast";
 import { useRealtime } from "../../realtime/SocketProvider";
 
 const COLUMNS = [
@@ -127,16 +128,9 @@ export default function LiveOrdersPage() {
         </span>
       </header>
 
-      {error && (
-        <p
-          role="alert"
-          className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
-        >
-          {error}
-        </p>
-      )}
+      <ToastBridge error={error} />
 
-      <div className="grid gap-4 lg:grid-cols-3 h-[calc(100vh-230px)]">
+      <div className="grid gap-4 lg:h-[calc(100vh-230px)] lg:grid-cols-3">
         {COLUMNS.map((column) => {
           const columnOrders = grouped[column.id] || [];
           return (

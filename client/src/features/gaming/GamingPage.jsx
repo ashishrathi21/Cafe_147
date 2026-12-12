@@ -1,7 +1,12 @@
 import {
+  Banknote,
   CalendarClock,
+  CreditCard,
   Gamepad2,
+  HandCoins,
   History,
+  IndianRupee,
+  Loader2,
   Minus,
   MoreHorizontal,
   Pencil,
@@ -9,17 +14,20 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
+  Smartphone,
+  Split,
   Hamburger,
   ReceiptText,
   ShoppingBasket,
   UserPlus,
+  Wallet,
   Wrench,
   X,
   XCircle,
 } from "lucide-react";
 import { memo, useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { toast } from "sonner";
+import { ToastBridge, toast } from "../../lib/toast";
 import poolIcon from "../../assets/pool.png";
 import playStationIcon from "../../assets/play_station.png";
 import snookerIcon from "../../assets/snooker.png";
@@ -249,9 +257,8 @@ function getBillItemTypeLabel(item) {
   if (item.type === "GAMING") return "Gaming";
   if (item.type === "ADJUSTMENT") return "Adjustment";
   const categoryType = item.product?.category?.type;
-  if (categoryType === "FOOD") return "Food";
+  if (categoryType === "FOOD" || categoryType === "SNACK") return "Food & Snacks";
   if (categoryType === "BEVERAGE") return "Beverage";
-  if (categoryType === "SNACK") return "Snack";
   if (categoryType === "CIGARETTE") return "Cigarette";
   return item.product?.category?.name || "Product";
 }
@@ -744,6 +751,18 @@ export default function GamingPage() {
     }
   }
 
+  // Keep the settled bill unpaid so the group can pay later; it now shows up
+  // on the Invoices & Billing page for collection.
+  function payLaterSessionBill() {
+    if (!finalizedBill) return;
+    const billNumber = finalizedBill.billNumber;
+    setFinalizedBill(null);
+    setError("");
+    toast.info(
+      `Bill ${billNumber} saved as unpaid. Collect it later from Invoices & Billing.`,
+    );
+  }
+
   async function handleSwitchGame(event) {
     event.preventDefault();
     if (!switchModal) return;
@@ -1148,14 +1167,7 @@ export default function GamingPage() {
         </div>
       </header>
 
-      {error && (
-        <p
-          role="alert"
-          className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
-        >
-          {error}
-        </p>
-      )}
+      <ToastBridge error={error} />
 
       {loading ? (
         <p className="rounded-2xl border border-slate-800 bg-[#121723] p-8 text-center text-base text-slate-400">
@@ -1851,14 +1863,6 @@ export default function GamingPage() {
                 <X size={17} />
               </button>
             </div>
-            {error && (
-              <p
-                role="alert"
-                className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs text-rose-600"
-              >
-                {error}
-              </p>
-            )}
 
             <div className="mt-3 grid gap-3 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.05fr)_minmax(0,1.05fr)]">
               <section className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3">
@@ -2076,7 +2080,8 @@ export default function GamingPage() {
             </section>
 
               <section className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <h4 className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                <h4 className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  <Wallet size={12} />
                   Collect payment
                 </h4>
               {finalizedBillDue <= 0 ? (
@@ -2133,17 +2138,17 @@ export default function GamingPage() {
                       </span>
                       <div className="grid grid-cols-2 gap-2">
                         {[
-                          ["CASH", "Cash"],
-                          ["UPI", "UPI"],
-                          ["CREDIT_CARD", "Card"],
-                          ["CASH_UPI", "Cash + UPI"],
-                        ].map(([value, label]) => (
+                          ["CASH", "Cash", Banknote],
+                          ["UPI", "UPI", Smartphone],
+                          ["CREDIT_CARD", "Card", CreditCard],
+                          ["CASH_UPI", "Cash + UPI", Split],
+                        ].map(([value, label, MethodIcon]) => (
                           <button
                             key={value}
-                            className={`rounded-full border px-3.5 py-2 text-[11px] font-semibold transition ${
+                            className={`inline-flex items-center justify-center gap-1.5 rounded-full border px-3 py-2 text-[11px] font-semibold transition ${
                               paymentMethod === value
-                                ? "border-emerald-500 bg-emerald-500 text-white shadow-sm"
-                                : "border-slate-200 bg-white text-slate-500 hover:border-slate-300"
+                                ? "border-emerald-500 bg-emerald-50 text-emerald-600 shadow-sm"
+                                : "border-slate-200 bg-white text-slate-500 hover:border-emerald-300 hover:text-emerald-600"
                             }`}
                             onClick={() => {
                               setPaymentMethod(value);
@@ -2152,6 +2157,7 @@ export default function GamingPage() {
                             }}
                             type="button"
                           >
+                            <MethodIcon size={14} strokeWidth={2.4} />
                             {label}
                           </button>
                         ))}
@@ -2165,45 +2171,57 @@ export default function GamingPage() {
                         <span className="mb-1 block text-[10px] font-medium text-slate-500">
                           Cash amount
                         </span>
-                        <input
-                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900"
-                          min="0"
-                          onChange={(event) => {
-                            const value = event.target.value;
-                            setSplitCash(value);
-                            const cash = Number(value) || 0;
-                            setSplitUpi(
-                              round2(Math.max(0, paymentLimit - cash)).toFixed(
-                                2,
-                              ),
-                            );
-                          }}
-                          step="0.01"
-                          type="number"
-                          value={splitCash}
-                        />
+                        <span className="relative block">
+                          <IndianRupee
+                            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+                            size={13}
+                          />
+                          <input
+                            className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-7 pr-2.5 text-xs text-slate-900"
+                            min="0"
+                            onChange={(event) => {
+                              const value = event.target.value;
+                              setSplitCash(value);
+                              const cash = Number(value) || 0;
+                              setSplitUpi(
+                                round2(
+                                  Math.max(0, paymentLimit - cash),
+                                ).toFixed(2),
+                              );
+                            }}
+                            step="0.01"
+                            type="number"
+                            value={splitCash}
+                          />
+                        </span>
                       </label>
                       <label className="block">
                         <span className="mb-1 block text-[10px] font-medium text-slate-500">
                           UPI amount
                         </span>
-                        <input
-                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900"
-                          min="0"
-                          onChange={(event) => {
-                            const value = event.target.value;
-                            setSplitUpi(value);
-                            const upi = Number(value) || 0;
-                            setSplitCash(
-                              round2(Math.max(0, paymentLimit - upi)).toFixed(
-                                2,
-                              ),
-                            );
-                          }}
-                          step="0.01"
-                          type="number"
-                          value={splitUpi}
-                        />
+                        <span className="relative block">
+                          <IndianRupee
+                            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+                            size={13}
+                          />
+                          <input
+                            className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-7 pr-2.5 text-xs text-slate-900"
+                            min="0"
+                            onChange={(event) => {
+                              const value = event.target.value;
+                              setSplitUpi(value);
+                              const upi = Number(value) || 0;
+                              setSplitCash(
+                                round2(Math.max(0, paymentLimit - upi)).toFixed(
+                                  2,
+                                ),
+                              );
+                            }}
+                            step="0.01"
+                            type="number"
+                            value={splitUpi}
+                          />
+                        </span>
                       </label>
                     </div>
                   ) : (
@@ -2211,17 +2229,23 @@ export default function GamingPage() {
                       <span className="mb-1 block text-[10px] font-medium text-slate-500">
                         Amount
                       </span>
-                      <input
-                        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900"
-                        max={paymentLimit}
-                        min="0.01"
-                        onChange={(event) =>
-                          setPaymentAmount(event.target.value)
-                        }
-                        step="0.01"
-                        type="number"
-                        value={paymentAmount}
-                      />
+                      <span className="relative block">
+                        <IndianRupee
+                          className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400"
+                          size={13}
+                        />
+                        <input
+                          className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-7 pr-2.5 text-xs text-slate-900"
+                          max={paymentLimit}
+                          min="0.01"
+                          onChange={(event) =>
+                            setPaymentAmount(event.target.value)
+                          }
+                          step="0.01"
+                          type="number"
+                          value={paymentAmount}
+                        />
+                      </span>
                     </label>
                   )}
 
@@ -2240,25 +2264,51 @@ export default function GamingPage() {
                     />
                   </label>
 
-                  <div className="mt-3 flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-slate-500">
-                      Balance due {formatCurrency(finalizedBillDue)}
-                    </span>
-                    <button
-                      className="rounded-full bg-emerald-500 px-5 py-2 text-xs font-bold text-white hover:bg-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
-                      disabled={
-                        submitting ||
-                        finalizedBillHasUnassignedItems ||
-                        (finalizedPayers.length > 0 && !paymentPayerId) ||
-                        (paymentMethod === "CASH_UPI"
-                          ? !splitCash && !splitUpi
-                          : !paymentAmount)
-                      }
-                      onClick={collectSessionPayment}
-                      type="button"
-                    >
-                      {submitting ? "Processing…" : "Collect payment"}
-                    </button>
+                  <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+                    <div>
+                      <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">
+                        Balance due
+                      </p>
+                      <p className="text-sm font-bold text-slate-900">
+                        {formatCurrency(finalizedBillDue)}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600 transition hover:border-amber-300 hover:bg-amber-50 hover:text-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+                        disabled={submitting}
+                        onClick={payLaterSessionBill}
+                        type="button"
+                      >
+                        <CalendarClock size={14} strokeWidth={2.4} />
+                        Pay later
+                      </button>
+                      <button
+                        className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500 px-5 py-2.5 text-xs font-bold text-white shadow-sm transition hover:brightness-110 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-50"
+                        disabled={
+                          submitting ||
+                          finalizedBillHasUnassignedItems ||
+                          (finalizedPayers.length > 0 && !paymentPayerId) ||
+                          (paymentMethod === "CASH_UPI"
+                            ? !splitCash && !splitUpi
+                            : !paymentAmount)
+                        }
+                        onClick={collectSessionPayment}
+                        type="button"
+                      >
+                        {submitting ? (
+                          <>
+                            <Loader2 className="animate-spin" size={14} />
+                            Processing…
+                          </>
+                        ) : (
+                          <>
+                            <HandCoins size={14} strokeWidth={2.5} />
+                            Collect payment
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </>
               )}

@@ -310,6 +310,8 @@ export async function computeDaySummary(dateString) {
     foodSales,
     beverageSales,
     snackSales,
+    // Food and Snacks are surfaced together as a single "Food & Snacks" bucket.
+    foodSnackSales: roundMoney(foodSales + snackSales),
     cigaretteSales,
     otherSales,
     totalSales,

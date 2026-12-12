@@ -28,6 +28,14 @@ export const createProductSchema = z.object({
     (v) => (v === '' || v === null || v === undefined ? null : v),
     z.coerce.number().min(0).nullable().optional(),
   ),
+  packSize: z.preprocess(
+    (v) => (v === '' || v === null || v === undefined ? null : v),
+    z.coerce.number().int().min(1).nullable().optional(),
+  ),
+  loosePrice: z.preprocess(
+    (v) => (v === '' || v === null || v === undefined ? null : v),
+    z.coerce.number().min(0).nullable().optional(),
+  ),
   publicOrderEnabled: z.boolean().default(false),
   counterOrderEnabled: z.boolean().default(true),
   isActive: z.boolean().default(true),
@@ -40,3 +48,25 @@ export const updateProductSchema = createProductSchema.partial().extend({
   counterOrderEnabled: z.boolean().optional(),
   isActive: z.boolean().optional(),
 })
+
+const optionalInt = z.preprocess(
+  (v) => (v === '' || v === null || v === undefined ? null : v),
+  z.coerce.number().int().min(1).nullable().optional(),
+)
+
+const optionalDecimal = z.preprocess(
+  (v) => (v === '' || v === null || v === undefined ? null : v),
+  z.coerce.number().min(0).nullable().optional(),
+)
+
+// Cigarettes: pack price (MRP) is the primary price, loose (per stick) price is
+// optional. Pack size is the number of sticks in a pack.
+export const createCigaretteSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  price: z.coerce.number().positive(),
+  packSize: optionalInt,
+  loosePrice: optionalDecimal,
+  costPrice: optionalDecimal,
+})
+
+export const updateCigaretteSchema = createCigaretteSchema.partial()

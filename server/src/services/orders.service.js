@@ -53,6 +53,7 @@ async function resolveOrderLines(
           }
         : {}),
     },
+    include: { category: { select: { type: true } } },
   });
   const productMap = new Map(products.map((p) => [p.id, p]));
 
@@ -64,12 +65,33 @@ async function resolveOrderLines(
     if (!product) {
       throw new HttpError(400, "One or more selected products are unavailable");
     }
-    const unitPrice = toNumber(product.price);
+
+    // Cigarettes can be sold as a full pack (default) or a single loose stick.
+    const isCigarette = product.category?.type === "CIGARETTE";
+    const variant = item.variant === "LOOSE" ? "LOOSE" : "PACK";
+    let unitPrice = toNumber(product.price);
+    let productName = product.name;
+
+    if (isCigarette) {
+      if (variant === "LOOSE") {
+        if (product.loosePrice === null || product.loosePrice === undefined) {
+          throw new HttpError(
+            400,
+            `${product.name} is not sold as a loose stick`,
+          );
+        }
+        unitPrice = toNumber(product.loosePrice);
+        productName = `${product.name} (Loose)`;
+      } else {
+        productName = `${product.name} (Pack)`;
+      }
+    }
+
     const lineTotal = roundMoney(unitPrice * item.quantity);
     total = roundMoney(total + lineTotal);
     lines.push({
       productId: product.id,
-      productName: product.name,
+      productName,
       quantity: item.quantity,
       unitPrice,
       lineTotal,

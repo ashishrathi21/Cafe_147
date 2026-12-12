@@ -757,7 +757,7 @@ export async function endSession(sessionId, { notes, responsiblePlayerIds, extra
     const pkgTitle = existing.packageNameSnapshot || existing.gameType
     billItems.push({
       type: 'GAMING',
-      description: `${pkgTitle} · ${existing.resourceLabel} (${durationLabel})${existing.peakApplied ? ' [Peak]' : ''}`,
+      description: `${existing.resourceLabel} · ${pkgTitle}${existing.peakApplied ? ' [Peak]' : ''}`,
       quantity: 1,
       unitPrice: calculation.baseCharge,
       lineTotal: calculation.baseCharge,
@@ -783,8 +783,8 @@ export async function endSession(sessionId, { notes, responsiblePlayerIds, extra
     }
   } else {
     const itemDescription = existing.pricingModeSnapshot === 'FIXED'
-      ? `${existing.gameType} · ${existing.resourceLabel} · Fixed price · ${durationLabel}`
-      : `${existing.gameType} · ${existing.resourceLabel} · ${durationLabel} · ${calculation.billableIntervals} × ₹${toNumber(calculation.invoiceUnitPrice).toFixed(2)} / ${existing.billingIntervalMinutesSnapshot} min`
+      ? `${existing.resourceLabel} · ${existing.gameType} · Fixed price · ${durationLabel}`
+      : `${existing.resourceLabel} · ${existing.gameType} · ${durationLabel}`
     billItems.push({
       type: 'GAMING',
       description: itemDescription,

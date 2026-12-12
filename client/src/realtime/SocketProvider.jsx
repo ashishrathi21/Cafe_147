@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { io } from 'socket.io-client'
-import { Toaster, toast } from 'sonner'
+import { toast } from '../lib/toast'
 import { useAuth } from '../features/auth/AuthContext'
 import { advanceApiDataRevision } from '../lib/queryClient'
 import { formatCurrency } from '../lib/format'
@@ -87,9 +87,6 @@ export function SocketProvider({ children }) {
   const value = useMemo(() => ({ revision, socket }), [revision, socket])
 
   return (
-    <SocketContext.Provider value={value}>
-      {children}
-      <Toaster position="top-right" theme="dark" richColors closeButton />
-    </SocketContext.Provider>
+    <SocketContext.Provider value={value}>{children}</SocketContext.Provider>
   )
 }

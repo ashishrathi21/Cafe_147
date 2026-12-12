@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet } from "react-router-dom";
-import { toast } from "sonner";
+import { ToastBridge, toast } from "../lib/toast";
 import { useVisibleNowMs } from "../hooks/useVisibleNowMs";
 import { useAuth } from "../features/auth/AuthContext";
 import { api, getErrorMessage } from "../features/auth/api";
@@ -388,14 +388,7 @@ export default function AppShell() {
         </header>
 
         <main className="mx-auto w-full max-w-[1440px] flex-1 px-2 py-2 sm:px-4 sm:py-4">
-          {error && (
-            <p
-              role="alert"
-              className="mb-5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
-            >
-              {error}
-            </p>
-          )}
+          <ToastBridge error={error} />
           <Outlet />
         </main>
       </div>

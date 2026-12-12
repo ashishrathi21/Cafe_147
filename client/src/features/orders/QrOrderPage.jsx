@@ -14,6 +14,7 @@ import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, getErrorMessage } from "../auth/api";
 import { formatCurrency } from "../../lib/format";
+import { ToastBridge } from "../../lib/toast";
 import DietMark from "../../components/DietMark";
 
 function ProductImage({ src, alt }) {
@@ -231,14 +232,7 @@ export default function QrOrderPage() {
       </header>
 
       <div className="mx-auto max-w-2xl px-4 py-5">
-        {error && (
-          <p
-            role="alert"
-            className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-300"
-          >
-            {error}
-          </p>
-        )}
+        <ToastBridge error={error} />
 
         <div className="mb-4 flex items-center gap-2.5">
           <label className="relative flex-1">
