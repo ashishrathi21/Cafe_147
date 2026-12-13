@@ -107,6 +107,9 @@ model User {
   passwordHash        String
   role                UserRole                    @default(FRONT_DESK)
   isActive            Boolean                     @default(true)
+  twoFactorEnabled    Boolean                     @default(false)
+  twoFactorSecret     String?
+  twoFactorRecoveryCodes String[]                 @default([])
   createdAt           DateTime                    @default(now())
   updatedAt           DateTime                    @updatedAt
   createdSessions     GamingSession[]             @relation("SessionCreatedBy")

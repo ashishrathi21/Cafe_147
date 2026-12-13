@@ -7,6 +7,18 @@ import { queryClient } from './lib/queryClient'
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', async () => {
+    if (import.meta.env.PROD) {
+      // Offline support: cache the app shell so the UI still opens without a
+      // network. Business data always comes from the API and is never cached.
+      try {
+        await navigator.serviceWorker.register('/sw.js')
+      } catch {
+        // Registration is best-effort; the app still works online.
+      }
+      return
+    }
+
+    // In development keep a clean slate so hot reloads are never served stale.
     const registrations = await navigator.serviceWorker.getRegistrations()
     if (registrations.length > 0) {
       await Promise.all(registrations.map((registration) => registration.unregister()))

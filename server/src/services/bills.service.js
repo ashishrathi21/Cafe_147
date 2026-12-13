@@ -11,6 +11,19 @@ import {
   hasUnassignedBillItems,
 } from "./bill-allocation.js";
 
+// The invoice list pages on the server: when the client asks for a page it gets
+// one page plus the total count. Pages that need the whole working set at once
+// (gaming tabs, live orders) call without paging and get this broad window.
+const BILL_LIST_LIMIT = 2000;
+const BILL_PAGE_SIZE_DEFAULT = 25;
+const BILL_PAGE_SIZE_MAX = 100;
+
+function clampPageSize(value) {
+  const size = Number(value);
+  if (!Number.isFinite(size) || size <= 0) return BILL_PAGE_SIZE_DEFAULT;
+  return Math.min(Math.floor(size), BILL_PAGE_SIZE_MAX);
+}
+
 // Resolves the unit price and bill line description for a product, honouring
 // the pack/loose (single stick) choice used for cigarettes.
 export function resolveProductLine(product, variant) {
@@ -209,10 +222,20 @@ export async function updateGroupTab(billId, { tabName, tableId }, userId) {
   return bill;
 }
 
-export async function listBills({ status, source } = {}) {
+export async function listBills({ status, source, search, page, pageSize } = {}) {
   const where = {};
   if (status) where.status = status;
   if (source) where.source = source;
+
+  const query = typeof search === "string" ? search.trim() : "";
+  if (query) {
+    where.OR = [
+      { billNumber: { contains: query, mode: "insensitive" } },
+      { tabName: { contains: query, mode: "insensitive" } },
+      { payers: { some: { name: { contains: query, mode: "insensitive" } } } },
+      { table: { is: { name: { contains: query, mode: "insensitive" } } } },
+    ];
+  }
 
   // A tab for a game that is still running is not a bill yet — it only appears
   // in the billing list once the session has been stopped.
@@ -223,12 +246,36 @@ export async function listBills({ status, source } = {}) {
     ],
   };
 
-  return prisma.bill.findMany({
-    where,
-    include: billInclude,
-    orderBy: { createdAt: "desc" },
-    take: 80,
-  });
+  const wantsPage = page !== undefined || pageSize !== undefined;
+  if (!wantsPage) {
+    const bills = await prisma.bill.findMany({
+      where,
+      include: billInclude,
+      orderBy: { createdAt: "desc" },
+      take: BILL_LIST_LIMIT,
+    });
+    return { bills, total: bills.length, page: 1, pageSize: BILL_LIST_LIMIT };
+  }
+
+  const size = clampPageSize(pageSize);
+  const requestedPage = Number(page);
+  const currentPage =
+    Number.isFinite(requestedPage) && requestedPage > 0
+      ? Math.floor(requestedPage)
+      : 1;
+
+  const [bills, total] = await prisma.$transaction([
+    prisma.bill.findMany({
+      where,
+      include: billInclude,
+      orderBy: { createdAt: "desc" },
+      skip: (currentPage - 1) * size,
+      take: size,
+    }),
+    prisma.bill.count({ where }),
+  ]);
+
+  return { bills, total, page: currentPage, pageSize: size };
 }
 
 export async function getBillById(billId) {

@@ -62,3 +62,26 @@ export async function updateUser(id, data, actor) {
     select: userSelect,
   })
 }
+
+export async function resetUserPassword(id, { newPassword, clearTwoFactor }, actor) {
+  const target = await prisma.user.findUnique({ where: { id } })
+
+  if (!target) {
+    throw new HttpError(404, 'Team member not found')
+  }
+
+  if (target.role === ROLES.OWNER && actor.role !== ROLES.OWNER) {
+    throw new HttpError(403, "Only an owner can reset an owner's password")
+  }
+
+  return prisma.user.update({
+    where: { id },
+    data: {
+      passwordHash: await bcrypt.hash(newPassword, 12),
+      ...(clearTwoFactor
+        ? { twoFactorEnabled: false, twoFactorSecret: null, twoFactorRecoveryCodes: [] }
+        : {}),
+    },
+    select: userSelect,
+  })
+}

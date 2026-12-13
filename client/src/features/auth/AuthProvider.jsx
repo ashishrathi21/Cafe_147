@@ -35,8 +35,20 @@ export function AuthProvider({ children }) {
 
   const login = useCallback(async (credentials) => {
     const { data } = await api.post('/auth/login', credentials)
+    // Accounts with 2FA return a challenge instead of a session; the login
+    // screen renders the code step and calls completeTwoFactorLogin.
+    if (data.user) {
+      setUser(data.user)
+      setError('')
+    }
+    return data
+  }, [])
+
+  const completeTwoFactorLogin = useCallback(async ({ challengeToken, code }) => {
+    const { data } = await api.post('/auth/login/2fa', { challengeToken, code })
     setUser(data.user)
     setError('')
+    return data
   }, [])
 
   const logout = useCallback(async () => {
@@ -54,8 +66,8 @@ export function AuthProvider({ children }) {
   }, [])
 
   const value = useMemo(
-    () => ({ user, loading, error, login, logout, refreshUser }),
-    [user, loading, error, login, logout, refreshUser],
+    () => ({ user, loading, error, login, completeTwoFactorLogin, logout, refreshUser }),
+    [user, loading, error, login, completeTwoFactorLogin, logout, refreshUser],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

@@ -17,8 +17,15 @@ import {
 import { asyncHandler } from '../utils/money.js'
 
 export const getBills = asyncHandler(async (req, res) => {
-  const bills = await listBills({ status: req.query.status, source: req.query.source })
-  res.json({ bills })
+  const result = await listBills({
+    status: req.query.status,
+    source: req.query.source,
+    search: req.query.search,
+    page: req.query.page === undefined ? undefined : Number(req.query.page),
+    pageSize:
+      req.query.pageSize === undefined ? undefined : Number(req.query.pageSize),
+  })
+  res.json(result)
 })
 
 export const getBill = asyncHandler(async (req, res) => {

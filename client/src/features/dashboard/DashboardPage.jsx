@@ -359,9 +359,10 @@ export default function DashboardPage() {
             {formatCurrency(totalCollectedToday)}
           </p>
           <p className="mt-1 text-xs text-slate-400">
-            Cash {formatCurrency(todaySummary.cashCollected)} · UPI{" "}
-            {formatCurrency(todaySummary.upiCollected)} · Card{" "}
-            {formatCurrency(todaySummary.cardCollected || 0)}
+            New bills {formatCurrency(todaySummary.collectedFromTodayBills || 0)} · Old dues{" "}
+            <span className="font-semibold text-amber-400">
+              {formatCurrency(todaySummary.collectedFromOldDues || 0)}
+            </span>
           </p>
         </article>
       </section>

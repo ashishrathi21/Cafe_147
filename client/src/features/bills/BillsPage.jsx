@@ -38,6 +38,8 @@ const PAYMENT_METHOD_LABELS = {
   CASH_UPI: "Cash + UPI",
 };
 
+const BILLS_PAGE_SIZE = 10;
+
 function lightStatusBadgeClass(status) {
   switch (status) {
     case "PAID":
@@ -481,6 +483,9 @@ export default function BillsPage() {
   const addProductIdRef = useRef("");
   const [statusFilter, setStatusFilter] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [billPage, setBillPage] = useState(1);
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [totalBills, setTotalBills] = useState(0);
   const [billDetailsOpen, setBillDetailsOpen] = useState(false);
   const [downloadingBillId, setDownloadingBillId] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -518,18 +523,37 @@ export default function BillsPage() {
   const loadData = useCallback(
     async (keepSelected = true) => {
       try {
-        const query = statusFilter ? `?status=${statusFilter}` : "";
+        const params = new URLSearchParams();
+        if (statusFilter) params.set("status", statusFilter);
+        if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
+        params.set("page", String(billPage));
+        params.set("pageSize", String(BILLS_PAGE_SIZE));
+
         const [billsRes, prodRes] = await Promise.all([
-          api.get(`/bills${query}`),
+          api.get(`/bills?${params.toString()}`),
           api.get("/catalog/products?active=true"),
         ]);
-        const nextBills = billsRes.data.bills;
-        setBills(nextBills);
+        let nextBills = billsRes.data.bills;
+        setTotalBills(billsRes.data.total ?? nextBills.length);
         setProducts(prodRes.data.products);
         if (prodRes.data.products.length && !addProductIdRef.current) {
           addProductIdRef.current = prodRes.data.products[0].id;
           setAddProductId(addProductIdRef.current);
         }
+        // A deep link (?bill=...) can point at an invoice that is not on the
+        // current page, so fetch it directly and show it alongside the page.
+        if (
+          requestedBillId &&
+          !nextBills.some((b) => b.id === requestedBillId)
+        ) {
+          try {
+            const { data } = await api.get(`/bills/${requestedBillId}`);
+            if (data.bill) nextBills = [data.bill, ...nextBills];
+          } catch {
+            // Ignore — fall back to the first bill on the page.
+          }
+        }
+        setBills(nextBills);
         if (
           !keepSelected ||
           !nextBills.some((b) => b.id === selectedIdRef.current)
@@ -545,12 +569,21 @@ export default function BillsPage() {
         setLoading(false);
       }
     },
-    [requestedBillId, statusFilter],
+    [requestedBillId, statusFilter, debouncedSearch, billPage],
   );
 
   useEffect(() => {
     Promise.resolve().then(() => loadData(false));
   }, [loadData]);
+
+  // Debounce the search box so typing does not fire a request per keystroke.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+      setBillPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   const selectedBill = bills.find((b) => b.id === selectedId) || null;
   const items = selectedBill?.items || [];
@@ -613,12 +646,18 @@ export default function BillsPage() {
     ...(selectedBill?.gamingSession ? [selectedBill.gamingSession] : []),
     ...(selectedBill?.sessions || []),
   ].filter((s) => s.status === "ACTIVE");
-  const filteredBills = bills.filter((bill) => {
-    const query = searchQuery.trim().toLowerCase();
-    if (!query) return true;
-    const customer = getBillCustomer(bill);
-    return `${bill.billNumber} ${customer}`.toLowerCase().includes(query);
-  });
+  // Search + paging run on the server, so `bills` is already the current page.
+  const pagedBills = bills;
+  const totalPages = Math.max(1, Math.ceil(totalBills / BILLS_PAGE_SIZE));
+  const currentPage = Math.min(billPage, totalPages);
+  const pageStart = (currentPage - 1) * BILLS_PAGE_SIZE;
+  const pageNumbers = (() => {
+    const windowSize = 5;
+    let start = Math.max(1, currentPage - Math.floor(windowSize / 2));
+    const end = Math.min(totalPages, start + windowSize - 1);
+    start = Math.max(1, end - windowSize + 1);
+    return Array.from({ length: end - start + 1 }, (_, i) => start + i);
+  })();
 
   async function handleAddItem(event) {
     event.preventDefault();
@@ -986,7 +1025,10 @@ export default function BillsPage() {
             <input
               aria-label="Search invoices"
               className="w-full rounded-lg border border-slate-800 bg-[#101722] py-2 pl-9 pr-3 text-xs text-white placeholder:text-slate-500"
-              onChange={(event) => setSearchQuery(event.target.value)}
+              onChange={(event) => {
+                setSearchQuery(event.target.value);
+                setBillPage(1);
+              }}
               placeholder="Search invoice #, customer..."
               value={searchQuery}
             />
@@ -994,7 +1036,10 @@ export default function BillsPage() {
           <select
             aria-label="Filter invoices by status"
             className="rounded-lg border border-slate-800 bg-[#101722] px-3 py-2 text-xs text-white"
-            onChange={(e) => setStatusFilter(e.target.value)}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setBillPage(1);
+            }}
             value={statusFilter}
           >
             <option value="">All Statuses</option>
@@ -1014,6 +1059,7 @@ export default function BillsPage() {
             Loading invoices…
           </p>
         ) : (
+          <>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[1120px] border-collapse text-left text-xs">
               <thead className="border-b border-slate-800 bg-[#0b0f15] text-[10px] uppercase tracking-wide text-slate-400">
@@ -1024,14 +1070,13 @@ export default function BillsPage() {
                   <th className="px-3 py-3">Type</th>
                   <th className="px-3 py-3 text-right">Gaming subtotal</th>
                   <th className="px-3 py-3 text-right">Food subtotal</th>
-                  <th className="px-3 py-3 text-right">Discount</th>
                   <th className="px-3 py-3 text-right">Grand total</th>
                   <th className="px-3 py-3">Status</th>
                   <th className="px-3 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800">
-                {filteredBills.map((bill) => {
+                {pagedBills.map((bill) => {
                   const breakdown = getBillBreakdown(bill);
                   return (
                     <tr
@@ -1062,13 +1107,6 @@ export default function BillsPage() {
                       </td>
                       <td className="px-3 py-3 text-right text-slate-200">
                         {formatCurrency(breakdown.foodSubtotal)}
-                      </td>
-                      <td
-                        className={`px-3 py-3 text-right ${breakdown.discount < 0 ? "text-emerald-400" : "text-slate-500"}`}
-                      >
-                        {breakdown.discount < 0
-                          ? formatCurrency(breakdown.discount)
-                          : "—"}
                       </td>
                       <td className="px-3 py-3 text-right font-bold text-cyan-300">
                         {formatCurrency(bill.total)}
@@ -1106,13 +1144,13 @@ export default function BillsPage() {
                     </tr>
                   );
                 })}
-                {!filteredBills.length && (
+                {!bills.length && (
                   <tr>
                     <td
                       className="px-4 py-10 text-center text-slate-400"
-                      colSpan="10"
+                      colSpan="9"
                     >
-                      {bills.length
+                      {debouncedSearch.trim()
                         ? "No invoices match your search."
                         : "No invoices found."}
                     </td>
@@ -1121,6 +1159,56 @@ export default function BillsPage() {
               </tbody>
             </table>
           </div>
+          {totalBills > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-800 px-3 py-3 text-xs text-slate-400">
+              <p>
+                Showing{" "}
+                <span className="font-semibold text-slate-200">{pageStart + 1}</span>
+                –
+                <span className="font-semibold text-slate-200">
+                  {pageStart + bills.length}
+                </span>{" "}
+                of{" "}
+                <span className="font-semibold text-slate-200">
+                  {totalBills}
+                </span>{" "}
+                invoices
+              </p>
+              <div className="flex items-center gap-1">
+                <button
+                  className="rounded-lg border border-slate-700 bg-[#1a2533] px-2.5 py-1.5 font-semibold text-slate-200 transition hover:border-cyan-500/50 hover:bg-cyan-500/10 disabled:cursor-not-allowed disabled:opacity-40"
+                  disabled={currentPage <= 1}
+                  onClick={() => setBillPage((p) => Math.max(1, p - 1))}
+                  type="button"
+                >
+                  Prev
+                </button>
+                {pageNumbers.map((n) => (
+                  <button
+                    className={`min-w-8 rounded-lg border px-2.5 py-1.5 font-semibold transition ${
+                      n === currentPage
+                        ? "border-cyan-500/60 bg-cyan-500/15 text-cyan-300"
+                        : "border-slate-700 bg-[#1a2533] text-slate-300 hover:border-cyan-500/50 hover:bg-cyan-500/10"
+                    }`}
+                    key={n}
+                    onClick={() => setBillPage(n)}
+                    type="button"
+                  >
+                    {n}
+                  </button>
+                ))}
+                <button
+                  className="rounded-lg border border-slate-700 bg-[#1a2533] px-2.5 py-1.5 font-semibold text-slate-200 transition hover:border-cyan-500/50 hover:bg-cyan-500/10 disabled:cursor-not-allowed disabled:opacity-40"
+                  disabled={currentPage >= totalPages}
+                  onClick={() => setBillPage((p) => Math.min(totalPages, p + 1))}
+                  type="button"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
+          )}
+          </>
         )}
       </section>
 

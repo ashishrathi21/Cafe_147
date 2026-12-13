@@ -25,6 +25,7 @@ const LedgerPage = lazy(() => import("./features/reports/LedgerPage"));
 const ReportsPage = lazy(() => import("./features/reports/ReportsPage"));
 const SettingsPage = lazy(() => import("./features/settings/SettingsPage"));
 const TeamPage = lazy(() => import("./features/team/TeamPage"));
+const AccountPage = lazy(() => import("./features/account/AccountPage"));
 
 // Authenticated shell pages. Access per page is decided by staff position.
 const STAFF_ROUTES = [
@@ -41,6 +42,7 @@ const STAFF_ROUTES = [
   { path: "/reports", element: <ReportsPage /> },
   { path: "/team", element: <TeamPage /> },
   { path: "/settings", element: <SettingsPage /> },
+  { path: "/account", element: <AccountPage /> },
 ];
 
 function AppRoutes() {

@@ -3,7 +3,7 @@ import { env } from '../config/env.js'
 import { HttpError } from '../utils/http-error.js'
 import { roundMoney, toNumber } from '../utils/money.js'
 import { getItemCategoryType } from '../utils/category-type.js'
-import { getBusinessDayBounds, getBusinessPeriodBounds } from '../utils/time.js'
+import { getBusinessDate, getBusinessDayBounds, getBusinessPeriodBounds } from '../utils/time.js'
 import { recordAuditLog } from './audit.service.js'
 import { validateClosingOverride } from './day-closing-rules.js'
 import { getBusinessSettings } from './settings.service.js'
@@ -174,6 +174,7 @@ export async function computeDaySummary(dateString) {
         status: 'SUCCEEDED',
         bill: { is: { status: { not: 'VOID' } } },
       },
+      include: { bill: { select: { createdAt: true } } },
     }),
     prisma.payment.findMany({
       where: { reversedAt: { gte: start, lte: end }, status: 'REVERSED' },
@@ -275,11 +276,26 @@ export async function computeDaySummary(dateString) {
   let cashCollected = 0
   let upiCollected = 0
   let cardCollected = 0
+  let collectedFromTodayBills = 0
+  let collectedFromOldDues = 0
+  const businessDateString = businessDate.toISOString().slice(0, 10)
   for (const payment of payments) {
     const amount = toNumber(payment.amount)
     if (payment.method === 'CASH') cashCollected = roundMoney(cashCollected + amount)
     else if (payment.method === 'UPI') upiCollected = roundMoney(upiCollected + amount)
     else cardCollected = roundMoney(cardCollected + amount)
+
+    // Separate payments made against today's bills from recoveries of older
+    // unpaid dues (udhari), so the UI can show why collections can exceed sales.
+    const billBusinessDate = getBusinessDate(
+      payment.bill.createdAt,
+      env.BUSINESS_DAY_CUTOFF_HOUR,
+    )
+    if (billBusinessDate === businessDateString) {
+      collectedFromTodayBills = roundMoney(collectedFromTodayBills + amount)
+    } else {
+      collectedFromOldDues = roundMoney(collectedFromOldDues + amount)
+    }
   }
 
   let totalExpenses = 0
@@ -336,6 +352,8 @@ export async function computeDaySummary(dateString) {
     cashCollected,
     upiCollected,
     cardCollected,
+    collectedFromTodayBills,
+    collectedFromOldDues,
     outstanding,
     totalExpenses,
     cashExpenses,

@@ -13,3 +13,8 @@ export const updateUserSchema = z.object({
   role: z.enum(ROLE_VALUES).optional(),
   isActive: z.boolean().optional(),
 })
+
+export const resetPasswordSchema = z.object({
+  newPassword: z.string().min(8, 'Password must be at least 8 characters').max(128),
+  clearTwoFactor: z.boolean().optional().default(false),
+})

@@ -12,6 +12,8 @@
     "db:seed-admin": "node prisma/seed-admin.js",
     "db:seed-defaults": "node prisma/seed-defaults.js",
     "db:studio": "prisma studio",
+    "db:backup": "node scripts/db-backup.mjs",
+    "db:restore": "node scripts/db-restore.mjs",
     "test": "node --test"
   },
   "dependencies": {

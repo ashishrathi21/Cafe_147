@@ -33,6 +33,7 @@ export const PAGE_ROLES = {
   "/reports": ["OWNER", "MANAGER"],
   "/team": ["OWNER", "MANAGER"],
   "/settings": ["OWNER", "MANAGER"],
+  "/account": ["OWNER", "MANAGER", "FRONT_DESK", "WAITER", "KITCHEN_STAFF"],
 };
 
 export function canAccessPath(role, path) {

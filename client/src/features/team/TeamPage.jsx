@@ -15,6 +15,10 @@ export default function TeamPage() {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [resetTarget, setResetTarget] = useState(null)
+  const [resetPassword, setResetPassword] = useState('')
+  const [resetClearTwoFactor, setResetClearTwoFactor] = useState(false)
+  const [resetSubmitting, setResetSubmitting] = useState(false)
 
   useEffect(() => {
     api.get('/users')
@@ -52,6 +56,27 @@ export default function TeamPage() {
       setNotice(`Updated ${response.data.user.name}.`)
     } catch (requestError) {
       setError(getErrorMessage(requestError))
+    }
+  }
+
+  async function handleResetPassword(event) {
+    event.preventDefault()
+    setError('')
+    setNotice('')
+    setResetSubmitting(true)
+    try {
+      await api.post(`/users/${resetTarget.id}/reset-password`, {
+        newPassword: resetPassword,
+        clearTwoFactor: resetClearTwoFactor,
+      })
+      setNotice(`Password reset for ${resetTarget.name}. Share the new password securely.`)
+      setResetTarget(null)
+      setResetPassword('')
+      setResetClearTwoFactor(false)
+    } catch (requestError) {
+      setError(getErrorMessage(requestError))
+    } finally {
+      setResetSubmitting(false)
     }
   }
 
@@ -158,14 +183,29 @@ export default function TeamPage() {
                       </td>
                       <td className="py-3 pr-4 text-slate-400">{formatDateTime(account.createdAt)}</td>
                       <td className="py-3 text-right">
-                        <button
-                          className="rounded-lg border border-slate-700 px-3 py-1 text-xs font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-40"
-                          disabled={isSelf}
-                          onClick={() => updateUser(account, { isActive: !account.isActive })}
-                          type="button"
-                        >
-                          {account.isActive ? 'Deactivate' : 'Activate'}
-                        </button>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            className="rounded-lg border border-slate-700 px-3 py-1 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                            onClick={() => {
+                              setError('')
+                              setNotice('')
+                              setResetPassword('')
+                              setResetClearTwoFactor(false)
+                              setResetTarget(account)
+                            }}
+                            type="button"
+                          >
+                            Reset password
+                          </button>
+                          <button
+                            className="rounded-lg border border-slate-700 px-3 py-1 text-xs font-semibold text-slate-300 hover:bg-slate-800 disabled:opacity-40"
+                            disabled={isSelf}
+                            onClick={() => updateUser(account, { isActive: !account.isActive })}
+                            type="button"
+                          >
+                            {account.isActive ? 'Deactivate' : 'Activate'}
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   )
@@ -175,6 +215,63 @@ export default function TeamPage() {
           </div>
         )}
       </section>
+
+      {resetTarget && (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4">
+          <form
+            autoComplete="off"
+            className="w-full max-w-md rounded-2xl border border-slate-800 bg-[#131820] p-6"
+            onSubmit={handleResetPassword}
+          >
+            <h2 className="text-base font-semibold text-white">Reset password</h2>
+            <p className="mt-1 text-sm text-slate-400">
+              Set a new password for {resetTarget.name} ({resetTarget.email}).
+            </p>
+
+            <input
+              autoComplete="new-password"
+              className="mt-4 w-full rounded-xl border border-slate-700 bg-[#0b0f15] px-3.5 py-2.5 text-sm text-white"
+              minLength="8"
+              name="cafe147-reset-password"
+              onChange={(e) => setResetPassword(e.target.value)}
+              placeholder="New password (min 8)"
+              required
+              type="password"
+              value={resetPassword}
+            />
+
+            <label className="mt-3 flex items-start gap-2 text-xs text-slate-400">
+              <input
+                checked={resetClearTwoFactor}
+                className="mt-0.5"
+                onChange={(e) => setResetClearTwoFactor(e.target.checked)}
+                type="checkbox"
+              />
+              <span>
+                Also turn off two-factor authentication for this account (use if
+                the member lost their authenticator).
+              </span>
+            </label>
+
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                className="rounded-xl border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-slate-800"
+                onClick={() => setResetTarget(null)}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button
+                className="rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                disabled={resetSubmitting}
+                type="submit"
+              >
+                {resetSubmitting ? 'Resetting…' : 'Reset password'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   )
 }

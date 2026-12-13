@@ -22,12 +22,14 @@ import {
 import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet } from "react-router-dom";
 import { ToastBridge, toast } from "../lib/toast";
+import OfflineBanner from "./OfflineBanner";
 import { useVisibleNowMs } from "../hooks/useVisibleNowMs";
 import { useAuth } from "../features/auth/AuthContext";
 import { api, getErrorMessage } from "../features/auth/api";
 import { formatCurrency } from "../lib/format";
 import { canAccessPath, roleLabel } from "../lib/permissions";
 import { useRealtime } from "../realtime/SocketProvider";
+import cafeLogo from "../assets/Cafe_Logo.jpg";
 
 const NAV_GROUPS = [
   {
@@ -177,9 +179,11 @@ export default function AppShell() {
               onClick={() => setMobileOpen(false)}
               to="/"
             >
-              <div className="grid size-10 shrink-0 place-items-center rounded-xl bg-emerald-500 font-display text-sm font-black text-slate-950">
-                147
-              </div>
+              <img
+                alt="Cafe 147"
+                className="size-10 shrink-0 rounded-xl object-cover"
+                src={cafeLogo}
+              />
               <div className="min-w-0">
                 <p className="truncate font-display text-base font-bold tracking-tight text-white">
                   Cafe 147
@@ -275,6 +279,15 @@ export default function AppShell() {
         </div>
 
         <div className="app-sidebar-account mt-4 border-t border-slate-800 pt-4">
+          <NavLink
+            className="mb-3 flex min-h-10 items-center gap-2.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm font-medium text-slate-300 transition hover:bg-slate-800 hover:text-white"
+            onClick={() => setMobileOpen(false)}
+            to="/account"
+          >
+            <UserRound size={17} />
+            <span>My Account</span>
+          </NavLink>
+
           <Link
             className="mb-3 flex min-h-10 items-center gap-2.5 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm font-medium text-emerald-400 transition hover:bg-slate-800"
             target="_blank"
@@ -320,6 +333,7 @@ export default function AppShell() {
       )}
 
       <div className="flex min-w-0 flex-col">
+        <OfflineBanner />
         <header className="sticky top-0 z-20 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-[#10151d]/95 px-4 py-3 backdrop-blur sm:px-8">
           <div className="flex min-w-0 items-center gap-3">
             <button
