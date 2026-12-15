@@ -5,6 +5,7 @@ import { api, getErrorMessage } from '../auth/api'
 import { formatCurrency, formatDateTime, methodBadgeClass } from '../../lib/format'
 import { isAdminRole } from '../../lib/permissions'
 import { ToastBridge } from '../../lib/toast'
+import { useRealtime } from '../../realtime/SocketProvider'
 
 function timestampAtBusinessDayStart(date, cutoffHour) {
   const [year, month, day] = date.split('-').map(Number)
@@ -12,11 +13,12 @@ function timestampAtBusinessDayStart(date, cutoffHour) {
 }
 
 const EMPTY_FORM = { categoryId: '', amount: '', description: '', method: 'CASH' }
-const EXPENSE_PERIODS = [['today', 'Today'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['custom', 'Custom']]
+const EXPENSE_PERIODS = [['today', 'Today'], ['week', '7 Days'], ['month', 'Month'], ['year', 'Year'], ['custom', 'Custom']]
 const PAYMENT_METHODS = [['CASH', 'Cash'], ['UPI', 'UPI'], ['CREDIT_CARD', 'Card']]
 
 export default function FinancePage() {
   const { user } = useAuth()
+  const { revision } = useRealtime()
   const [date, setDate] = useState('')
   const [cutoffHour, setCutoffHour] = useState(0)
   const [expenses, setExpenses] = useState([])
@@ -66,7 +68,7 @@ export default function FinancePage() {
 
   useEffect(() => {
     Promise.resolve().then(loadData)
-  }, [loadData])
+  }, [loadData, revision])
 
   async function handleAddExpense(event) {
     event.preventDefault()
@@ -98,7 +100,7 @@ export default function FinancePage() {
     setDownloading(true)
     setError('')
     try {
-      const params = new URLSearchParams({ format: 'csv', period: expensePeriod })
+      const params = new URLSearchParams({ period: expensePeriod })
       if (expensePeriod === 'custom') {
         params.set('from', expenseFrom)
         params.set('to', expenseTo)
@@ -110,7 +112,7 @@ export default function FinancePage() {
       const url = window.URL.createObjectURL(response.data)
       const link = document.createElement('a')
       link.href = url
-      link.download = `cafe147-expenses-${expensePeriod}.csv`
+      link.download = `cafe147-expenses-${expensePeriod}.xlsx`
       document.body.appendChild(link)
       link.click()
       link.remove()
@@ -152,7 +154,7 @@ export default function FinancePage() {
               onClick={handleDownloadExpenses}
               type="button"
             >
-              <Download size={16} /> {downloading ? 'Preparing…' : 'Export CSV'}
+              <Download size={16} /> {downloading ? 'Preparing…' : 'Export Excel'}
             </button>
           )}
           <button

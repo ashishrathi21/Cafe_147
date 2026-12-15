@@ -9,6 +9,7 @@ import {
 } from "../../lib/format";
 import { useVisibleNowMs } from "../../hooks/useVisibleNowMs";
 import { ToastBridge } from "../../lib/toast";
+import { useRealtime } from "../../realtime/SocketProvider";
 
 // Kept in sync with the Owner Reports chart palette for a consistent look.
 const CATEGORY_COLORS = ["#22c55e", "#3b82f6", "#f59e0b", "#ef4444"];
@@ -187,6 +188,7 @@ const ActiveSessionMetrics = memo(function ActiveSessionMetrics({ session }) {
 });
 
 export default function DashboardPage() {
+  const { revision } = useRealtime();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -221,7 +223,7 @@ export default function DashboardPage() {
       clearInterval(poller);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
-  }, []);
+  }, [revision]);
 
   if (loading) {
     return <p className="text-sm text-slate-400">Loading lounge overview…</p>;

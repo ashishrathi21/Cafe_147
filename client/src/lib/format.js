@@ -30,6 +30,21 @@ export function formatElapsed(startedAt, nowMs = Date.now()) {
   return `${mins}m ${String(secs).padStart(2, '0')}s`
 }
 
+// House default extra-player fee, used only until a gaming package configures its own rate.
+export const DEFAULT_EXTRA_PLAYER_CHARGE = 50
+
+// Resolves the extra-player fee from a single source of truth: a session's frozen
+// snapshot wins, otherwise the gaming package's configured rate is used, otherwise
+// the house default applies. `source` may be a session (with its `package`) or a package.
+export function resolveExtraPlayerRate(source) {
+  const snapshot = Number(source?.extraPlayerChargeSnapshot || 0)
+  if (snapshot > 0) return snapshot
+  const configured = Number(
+    source?.extraPlayerCharge || source?.package?.extraPlayerCharge || 0,
+  )
+  return configured > 0 ? configured : DEFAULT_EXTRA_PLAYER_CHARGE
+}
+
 export function estimateSessionCharge(session, nowMs = Date.now(), overtimeRoundingMinutes = 15) {
   const elapsedMs = Math.max(0, nowMs - new Date(session.startedAt).getTime())
   const elapsedMinutes = Math.ceil(elapsedMs / 60_000)
@@ -37,8 +52,7 @@ export function estimateSessionCharge(session, nowMs = Date.now(), overtimeRound
   if (session.packageId || (session.pricingModeSnapshot === 'FIXED' && session.allottedMinutesSnapshot)) {
     const base = Number(session.fixedPriceSnapshot || 0)
     const maxPlayers = session.maxPlayersSnapshot ? Number(session.maxPlayersSnapshot) : null
-    const configuredExtraRate = Number(session.extraPlayerChargeSnapshot || 0)
-    const extraPlayerRate = configuredExtraRate > 0 ? configuredExtraRate : 50
+    const extraPlayerRate = resolveExtraPlayerRate(session)
     const extraPlayers = maxPlayers
       ? Math.max(0, (session.players?.length || 0) - maxPlayers)
       : 0

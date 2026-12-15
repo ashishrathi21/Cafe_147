@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, getErrorMessage } from '../auth/api'
 import { formatCurrency } from '../../lib/format'
 import { ToastBridge } from '../../lib/toast'
+import { useRealtime } from '../../realtime/SocketProvider'
 
 const REPORTS = [
   ['overall', 'Overall Sales'],
@@ -18,7 +19,7 @@ const REPORTS = [
 
 const PERIODS = [
   ['today', 'Today'],
-  ['week', 'Week'],
+  ['week', '7 Days'],
   ['month', 'Month'],
   ['year', 'Year'],
   ['custom', 'Custom'],
@@ -31,7 +32,19 @@ const CHART_CATEGORIES = [
   ['CIGARETTE', 'Cigarettes', '#ef4444'],
 ]
 
+const MONTH_LABELS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+// Year view buckets sales by month (keys like "2026-11"), so name the months.
+// Every other period is bucketed by business day (keys like "2026-12-15").
+function trendLabel(dateKey, period) {
+  if (period === 'year' && dateKey.length === 7) {
+    return MONTH_LABELS[Number(dateKey.slice(5)) - 1] || dateKey
+  }
+  return dateKey.slice(5)
+}
+
 export default function ReportsPage() {
+  const { revision } = useRealtime()
   const [period, setPeriod] = useState('month')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
@@ -64,7 +77,7 @@ export default function ReportsPage() {
     return () => {
       active = false
     }
-  }, [period, from, to])
+  }, [period, from, to, revision])
 
   const trend = useMemo(() => Object.entries(ledger?.salesByPeriod || {})
     .sort(([a], [b]) => a.localeCompare(b))
@@ -86,18 +99,18 @@ export default function ReportsPage() {
   const card = Number(paymentTotals.CREDIT_CARD || 0)
   const paymentTotal = cash + upi + card
 
-  async function download(category, format) {
+  async function download(category) {
     setError('')
-    setDownloading(`${category}-${format}`)
+    setDownloading(category)
     try {
-      const params = new URLSearchParams({ period, format })
+      const params = new URLSearchParams({ period })
       if (period === 'custom') {
         params.set('from', from)
         params.set('to', to)
       }
       const response = await api.get(`/reports/${category}/export?${params}`, { responseType: 'blob' })
       const filename = response.headers['content-disposition']?.match(/filename="([^"]+)"/)?.[1]
-        || `cafe147-${category}.${format}`
+        || `cafe147-${category}.xlsx`
       const url = window.URL.createObjectURL(response.data)
       const link = document.createElement('a')
       link.href = url
@@ -129,7 +142,7 @@ export default function ReportsPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white">Owner Reports &amp; Exports</h1>
           <p className="mt-1 text-sm text-slate-400">
-            Category revenue, Cash/UPI/Card collections, operating surplus, and formatted CSV workbooks
+            Category revenue, Cash/UPI/Card collections, operating surplus, and formatted Excel workbooks
           </p>
         </div>
         <div className="flex flex-col items-end gap-2">
@@ -204,7 +217,7 @@ export default function ReportsPage() {
                 ))}
               </div>
               <div className="mt-2 flex justify-between px-1 text-xs text-slate-400">
-                {trend.map((item) => <span key={item.date}>{item.date.slice(5)}</span>)}
+                {trend.map((item) => <span key={item.date}>{trendLabel(item.date, period)}</span>)}
               </div>
             </>
           )}
@@ -249,20 +262,22 @@ export default function ReportsPage() {
       </div>
 
       <section className="rounded-2xl border border-slate-800 bg-[#131820] p-6">
-        <h2 className="mb-4 text-base font-semibold text-white">Download CSV Reports</h2>
+        <h2 className="mb-4 text-base font-semibold text-white">Download Reports</h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {REPORTS.map(([key, label]) => (
             <div key={key} className="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-[#0b0f15] px-4 py-3">
               <span className="text-sm font-semibold text-white">{label}</span>
-              <button
-                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/30 disabled:opacity-50"
-                disabled={Boolean(downloading)}
-                onClick={() => download(key, 'csv')}
-                type="button"
-              >
-                <Download size={13} />
-                {downloading === `${key}-csv` ? '…' : 'CSV'}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-3 py-1.5 text-xs font-bold text-emerald-300 hover:bg-emerald-500/30 disabled:opacity-50"
+                  disabled={Boolean(downloading)}
+                  onClick={() => download(key)}
+                  type="button"
+                >
+                  <Download size={13} />
+                  {downloading === key ? '…' : 'Excel'}
+                </button>
+              </div>
             </div>
           ))}
         </div>

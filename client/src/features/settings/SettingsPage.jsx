@@ -4,6 +4,7 @@ import banner from '../../assets/banner.webp'
 import cafeLogo from '../../assets/Cafe_Logo.jpg'
 import { api, getErrorMessage } from '../auth/api'
 import { ToastBridge, toast } from '../../lib/toast'
+import { useRealtime } from '../../realtime/SocketProvider'
 
 const TABS = [
   { id: 'cafe', label: 'Cafe Profile' },
@@ -12,6 +13,7 @@ const TABS = [
 ]
 
 export default function SettingsPage() {
+  const { revision } = useRealtime()
   const [settings, setSettings] = useState(null)
   const [packages, setPackages] = useState([])
   const [resources, setResources] = useState([])
@@ -43,7 +45,7 @@ export default function SettingsPage() {
 
   useEffect(() => {
     Promise.resolve().then(loadAll)
-  }, [loadAll])
+  }, [loadAll, revision])
 
   async function saveBusinessSettings(event) {
     event.preventDefault()

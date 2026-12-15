@@ -22,6 +22,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { api, getErrorMessage } from "../auth/api";
+import { useRealtime } from "../../realtime/SocketProvider";
 import {
   formatCurrency,
   formatDateTime,
@@ -474,6 +475,7 @@ function buildThermalPdf(doc, bill) {
 
 export default function BillsPage() {
   const { user } = useAuth();
+  const { revision } = useRealtime();
   const [searchParams] = useSearchParams();
   const requestedBillId = searchParams.get("bill");
   const [bills, setBills] = useState([]);
@@ -572,9 +574,22 @@ export default function BillsPage() {
     [requestedBillId, statusFilter, debouncedSearch, billPage],
   );
 
+  const loadDataRef = useRef(loadData);
+  useEffect(() => {
+    loadDataRef.current = loadData;
+  }, [loadData]);
+
   useEffect(() => {
     Promise.resolve().then(() => loadData(false));
   }, [loadData]);
+
+  // Refresh tabs as soon as any client changes data while keeping the current
+  // selection and in-progress form untouched.
+  useEffect(() => {
+    if (!revision) return undefined;
+    Promise.resolve().then(() => loadDataRef.current(true));
+    return undefined;
+  }, [revision]);
 
   // Debounce the search box so typing does not fire a request per keystroke.
   useEffect(() => {

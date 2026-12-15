@@ -1,7 +1,8 @@
 import { roundMoney, toNumber } from '../utils/money.js'
 import { BUSINESS_TIME_ZONE } from '../utils/time.js'
 
-const DEFAULT_EXTRA_PLAYER_CHARGE = 50
+// House default extra-player fee, used only until a gaming package configures its own rate.
+export const DEFAULT_EXTRA_PLAYER_CHARGE = 50
 
 const weekdayFormatter = new Intl.DateTimeFormat('en-US', {
   timeZone: BUSINESS_TIME_ZONE,
@@ -50,9 +51,12 @@ export function calculateSessionCharge(session, endedAt = new Date(), settings =
     const allottedMinutes = Number(session.allottedMinutesSnapshot || 0)
     const maxPlayers = session.maxPlayersSnapshot ? Number(session.maxPlayersSnapshot) : null
     const playerCount = Number(session.playerCount ?? session.players?.length ?? 0)
-    const configuredExtraRate = roundMoney(toNumber(session.extraPlayerChargeSnapshot || 0))
-    // Extra players beyond the package limit are always billed. If a package has no
-    // explicit extra-player rate configured, fall back to the house default.
+    const configuredExtraRate = roundMoney(
+      toNumber(session.extraPlayerChargeSnapshot || session.package?.extraPlayerCharge || 0),
+    )
+    // Extra players beyond the package limit are always billed. The session snapshot
+    // wins; if it was never set we fall back to the package's configured rate, then
+    // finally the house default.
     const extraPlayerRate = configuredExtraRate > 0 ? configuredExtraRate : DEFAULT_EXTRA_PLAYER_CHARGE
     const rd30Allowed = settings?.rdExtraChargeOn30Min ?? true
     const isRd30 = String(session.packageNameSnapshot || '').toUpperCase().startsWith('RD')

@@ -33,11 +33,13 @@ import playStationIcon from "../../assets/play_station.png";
 import snookerIcon from "../../assets/snooker.png";
 import { useAuth } from "../auth/AuthContext";
 import { api, getErrorMessage } from "../auth/api";
+import { useRealtime } from "../../realtime/SocketProvider";
 import {
   estimateSessionCharge,
   formatCurrency,
   formatDateTime,
   newIdempotencyKey,
+  resolveExtraPlayerRate,
 } from "../../lib/format";
 import { isAdminRole } from "../../lib/permissions";
 import { useVisibleNowMs } from "../../hooks/useVisibleNowMs";
@@ -130,10 +132,7 @@ const SessionLiveValues = memo(function SessionLiveValues({
   const extraPlayersCount = maxPlayers
     ? Math.max(0, playerCount - maxPlayers)
     : 0;
-  const extraPlayerRate =
-    Number(session.extraPlayerChargeSnapshot || 0) > 0
-      ? Number(session.extraPlayerChargeSnapshot)
-      : 50;
+  const extraPlayerRate = resolveExtraPlayerRate(session);
   const extraPlayerFee = extraPlayersCount * extraPlayerRate;
   return (
     <>
@@ -265,6 +264,9 @@ function getBillItemTypeLabel(item) {
 
 export default function GamingPage() {
   const { user } = useAuth();
+  // Bumped whenever any client changes data, so the floor view refreshes
+  // instantly instead of waiting for the 30s poll.
+  const { revision } = useRealtime();
   const [resources, setResources] = useState([]);
   const [packages, setPackages] = useState([]);
   const [sessions, setSessions] = useState([]);
@@ -368,7 +370,7 @@ export default function GamingPage() {
       clearInterval(refreshTimer);
       document.removeEventListener("visibilitychange", refreshVisibleData);
     };
-  }, [loadData]);
+  }, [loadData, revision]);
 
   useEffect(() => {
     function tick() {
@@ -464,10 +466,7 @@ export default function GamingPage() {
   const extraPlayerCount = extraPlayerLimit
     ? Math.max(0, validPlayers.length - extraPlayerLimit)
     : 0;
-  const extraPlayerRate =
-    Number(selectedPkg?.extraPlayerCharge || 0) > 0
-      ? Number(selectedPkg.extraPlayerCharge)
-      : 50;
+  const extraPlayerRate = resolveExtraPlayerRate(selectedPkg);
   const extraPlayerCharge = extraPlayerCount * extraPlayerRate;
 
   async function handleStartSession(event) {
@@ -1641,7 +1640,7 @@ export default function GamingPage() {
                               Number(pkg.durationMinutes) === 30 &&
                               settings.rdExtraChargeOn30Min === false
                             ))
-                            ? ` · +₹${Number(pkg.extraPlayerCharge || 0) > 0 ? Number(pkg.extraPlayerCharge) : 50}/extra`
+                            ? ` · +₹${resolveExtraPlayerRate(pkg)}/extra`
                             : ""}
                         </option>
                       ))}
@@ -2416,12 +2415,7 @@ export default function GamingPage() {
                   Player limit ({addPlayerSession.maxPlayersSnapshot}) reached.
                   Adding another player adds{" "}
                   <span className="font-bold">
-                    {formatCurrency(
-                      Number(addPlayerSession.extraPlayerChargeSnapshot || 0) >
-                        0
-                        ? Number(addPlayerSession.extraPlayerChargeSnapshot)
-                        : 50,
-                    )}
+                    {formatCurrency(resolveExtraPlayerRate(addPlayerSession))}
                   </span>{" "}
                   as an extra player fee on this session and final bill.
                 </div>

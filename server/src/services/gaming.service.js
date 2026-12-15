@@ -4,7 +4,7 @@ import { generateReferenceCode, roundMoney, toNumber } from '../utils/money.js'
 import { recordAuditLog } from './audit.service.js'
 import { calculateEqualPayerShares } from './bill-allocation.js'
 import { recalculateBillFinancials } from './bills.service.js'
-import { calculateSessionCharge, isPeakWindow } from './gaming-pricing.js'
+import { calculateSessionCharge, isPeakWindow, DEFAULT_EXTRA_PLAYER_CHARGE } from './gaming-pricing.js'
 import { getBusinessSettings } from './settings.service.js'
 import { isAdminRole } from '../config/roles.js'
 
@@ -476,7 +476,7 @@ export async function startSession(data, user) {
         controllerCountSnapshot: pkg?.controllerCount || null,
         extraPlayerChargeSnapshot: Number(pkg?.extraPlayerCharge || 0) > 0
           ? pkg.extraPlayerCharge
-          : (pkg?.maxPlayers ? 50 : 0),
+          : (pkg?.maxPlayers ? DEFAULT_EXTRA_PLAYER_CHARGE : 0),
         overtimeRateSnapshot: pkg?.overtimeRatePerInterval || null,
         overtimeIntervalSnapshot: pkg?.overtimeIntervalMinutes || settings.overtimeRoundingMinutes || 15,
         peakApplied,
@@ -666,7 +666,9 @@ export async function addPlayerToSession(sessionId, { displayName, teamName = nu
         playerCount: nextCount,
         maxPlayers,
         extraPlayerChargeRate: maxPlayers && nextCount > maxPlayers
-          ? (toNumber(session.extraPlayerChargeSnapshot) > 0 ? toNumber(session.extraPlayerChargeSnapshot) : 50)
+          ? (toNumber(session.extraPlayerChargeSnapshot) > 0
+              ? toNumber(session.extraPlayerChargeSnapshot)
+              : DEFAULT_EXTRA_PLAYER_CHARGE)
           : 0,
       },
     }, tx)
@@ -722,7 +724,7 @@ export async function endSession(sessionId, { notes, responsiblePlayerIds, extra
   const [existing, settings] = await Promise.all([
     prisma.gamingSession.findUnique({
       where: { id: sessionId },
-      include: { players: true, bill: true, tab: true },
+      include: { players: true, bill: true, tab: true, package: true },
     }),
     getBusinessSettings(),
   ])

@@ -1,14 +1,16 @@
 import { AlertTriangle, CalendarCheck, Download, RotateCcw } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { api, getErrorMessage } from '../auth/api'
 import { formatCurrency, statusBadgeClass } from '../../lib/format'
 import { isAdminRole } from '../../lib/permissions'
 import { ToastBridge } from '../../lib/toast'
+import { useRealtime } from '../../realtime/SocketProvider'
 
 export default function DayClosingPage() {
   const { user } = useAuth()
+  const { revision } = useRealtime()
   const [date, setDate] = useState('')
   const [summary, setSummary] = useState(null)
   const [closings, setClosings] = useState([])
@@ -44,6 +46,19 @@ export default function DayClosingPage() {
   useEffect(() => {
     Promise.resolve().then(() => loadData(''))
   }, [loadData])
+
+  const loadDataRef = useRef(loadData)
+  useEffect(() => {
+    loadDataRef.current = loadData
+  }, [loadData])
+
+  // Refresh the drawer summary as soon as any client records a change, while
+  // keeping the business date the admin is currently viewing.
+  useEffect(() => {
+    if (!revision) return undefined
+    Promise.resolve().then(() => loadDataRef.current())
+    return undefined
+  }, [revision])
 
   const expectedCash = summary
     ? Number(openingCash || 0) + Number(summary.cashCollected) - Number(summary.cashExpenses) - Number(summary.cashRefunds)
@@ -97,7 +112,6 @@ export default function DayClosingPage() {
     setError('')
     try {
       const params = new URLSearchParams({
-        format: 'csv',
         period: 'custom',
         from: summary.businessDate,
         to: summary.businessDate,
@@ -106,7 +120,7 @@ export default function DayClosingPage() {
       const url = window.URL.createObjectURL(response.data)
       const link = document.createElement('a')
       link.href = url
-      link.download = `cafe147-day-close-${summary.businessDate}.csv`
+      link.download = `cafe147-day-close-${summary.businessDate}.xlsx`
       document.body.appendChild(link)
       link.click()
       link.remove()
@@ -149,7 +163,7 @@ export default function DayClosingPage() {
               onClick={handleDownloadDayReport}
               type="button"
             >
-              <Download size={16} /> {downloading ? 'Preparing…' : 'Day CSV'}
+              <Download size={16} /> {downloading ? 'Preparing…' : 'Day Excel'}
             </button>
           )}
         </div>
@@ -261,7 +275,7 @@ export default function DayClosingPage() {
                 </div>
               </div>
               <p className="mt-4 text-xs text-slate-400">
-                Cash Expected Formula: Opening Cash ({formatCurrency(openingCash)}) + Cash Collected ({formatCurrency(summary.cashCollected)}) − Cash Expenses ({formatCurrency(summary.cashExpenses)}) − Cash Refunds ({formatCurrency(summary.cashRefunds)}).
+                Cash Collected &amp; Cash Expenses above feed the Expected Cash breakdown in section 4.
               </p>
             </section>
           </div>
@@ -272,6 +286,84 @@ export default function DayClosingPage() {
               <CalendarCheck size={18} className="text-emerald-400" />
               4. Physical Cash Drawer Reconciliation
             </h2>
+
+            <div className="mb-5 grid gap-3 lg:grid-cols-2">
+              <div className="rounded-xl border border-slate-800 bg-[#0b0f15] p-4">
+                <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                  Expected Cash Breakdown
+                </p>
+                <dl className="space-y-2 text-sm">
+                  <div className="flex items-center justify-between gap-3">
+                    <dt className="text-slate-400">Opening Cash</dt>
+                    <dd className="font-semibold text-white">{formatCurrency(openingCash)}</dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <dt className="text-slate-400">
+                      + Cash Collections
+                      <span className="mt-0.5 block text-[11px] text-slate-500">
+                        Today's bills {formatCurrency(summary.collectedFromTodayBills)} · Old dues {formatCurrency(summary.collectedFromOldDues)}
+                      </span>
+                    </dt>
+                    <dd className="font-semibold text-emerald-400">+{formatCurrency(summary.cashCollected)}</dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <dt className="text-slate-400">− Cash Expenses</dt>
+                    <dd className="font-semibold text-amber-300">−{formatCurrency(summary.cashExpenses)}</dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <dt className="text-slate-400">− Cash Refunds</dt>
+                    <dd className="font-semibold text-rose-300">−{formatCurrency(summary.cashRefunds)}</dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 border-t border-slate-800 pt-2">
+                    <dt className="font-semibold text-slate-200">= Expected Cash</dt>
+                    <dd className="text-base font-bold text-emerald-400">{formatCurrency(expectedCash)}</dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div className="rounded-xl border border-slate-800 bg-[#0b0f15] p-4">
+                <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-slate-400">
+                  Counted vs Expected
+                </p>
+                <dl className="space-y-2 text-sm">
+                  <div className="flex items-center justify-between gap-3">
+                    <dt className="text-slate-400">Counted Cash</dt>
+                    <dd className="font-semibold text-white">
+                      {actualCashCounted === '' ? '—' : formatCurrency(actualCashCounted)}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <dt className="text-slate-400">Expected Cash</dt>
+                    <dd className="font-semibold text-emerald-400">{formatCurrency(expectedCash)}</dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 border-t border-slate-800 pt-2">
+                    <dt className="font-semibold text-slate-200">
+                      {cashDifference === null
+                        ? 'Difference'
+                        : cashDifference < -0.01
+                          ? 'Cash Short'
+                          : cashDifference > 0.01
+                            ? 'Cash Excess'
+                            : 'Cash Matched'}
+                    </dt>
+                    <dd className={`text-base font-bold ${hasDiscrepancy ? (cashDifference < 0 ? 'text-rose-400' : 'text-amber-300') : 'text-emerald-400'}`}>
+                      {cashDifference === null ? '—' : formatCurrency(Math.abs(cashDifference))}
+                    </dd>
+                  </div>
+                  {hasDiscrepancy && (
+                    <p className="text-[11px] text-amber-400">
+                      Counted cash is {cashDifference < 0 ? 'less' : 'more'} than expected · a discrepancy reason is required to finalize.
+                    </p>
+                  )}
+                </dl>
+                {isAdminRole(user?.role) && !isClosed && (
+                  <p className="mt-3 text-[11px] text-slate-500">
+                    Enter the counted amount below to update this comparison.
+                  </p>
+                )}
+              </div>
+            </div>
+
             {isClosed ? (
               <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-4">
                 <div className="text-sm text-emerald-200">
@@ -327,7 +419,9 @@ export default function DayClosingPage() {
                 </label>
                 <div className="flex flex-col justify-end">
                   <span className={`mb-1.5 text-xs font-semibold ${hasDiscrepancy ? 'text-amber-400' : 'text-emerald-400'}`}>
-                    Difference: {cashDifference === null ? '—' : formatCurrency(cashDifference)}
+                    {cashDifference === null
+                      ? 'Difference: —'
+                      : `${Math.abs(cashDifference) <= 0.01 ? 'Difference' : cashDifference < 0 ? 'Cash Short' : 'Cash Excess'}: ${formatCurrency(Math.abs(cashDifference))}`}
                   </span>
                   <button
                     className="w-full rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"

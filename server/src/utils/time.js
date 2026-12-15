@@ -82,9 +82,9 @@ export function getBusinessPeriodBounds(period, { from, to, now = new Date(), cu
     firstDate = shiftDate(today, -1)
     lastDate = firstDate
   } else if (period === 'week') {
-    const { year, month, day } = parseDateString(today)
-    const weekDay = new Date(Date.UTC(year, month - 1, day)).getUTCDay()
-    firstDate = shiftDate(today, -((weekDay + 6) % 7))
+    // Trailing seven business days (today inclusive) so recent activity is
+    // always visible, even early in a calendar week.
+    firstDate = shiftDate(today, -6)
   } else if (period === 'month') {
     const { year, month } = parseDateString(today)
     firstDate = formatDate(year, month, 1)

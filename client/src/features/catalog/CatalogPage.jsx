@@ -11,6 +11,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, getErrorMessage } from "../auth/api";
 import { formatCurrency } from "../../lib/format";
 import { ToastBridge } from "../../lib/toast";
+import { useRealtime } from "../../realtime/SocketProvider";
 import DietMark from "../../components/DietMark";
 
 // Food and Snacks are managed as a single "Food & Snacks" type. Existing
@@ -40,6 +41,7 @@ const EMPTY_PRODUCT = {
 };
 
 export default function CatalogPage() {
+  const { revision } = useRealtime();
   const [categories, setCategories] = useState([]);
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -100,7 +102,7 @@ export default function CatalogPage() {
 
   useEffect(() => {
     Promise.resolve().then(loadData);
-  }, [loadData]);
+  }, [loadData, revision]);
 
   async function handleSaveCategory(event) {
     event.preventDefault();

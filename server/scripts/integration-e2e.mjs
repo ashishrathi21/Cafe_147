@@ -224,8 +224,16 @@ async function main() {
     });
     assert.equal(qrTableAttachRes.status, 400);
 
-    // Mid-session extra player: Singles (20 min, ₹100, Max 2) + add 3rd player mid-session -> ₹150 + billed item
+    // Mid-session extra player: Singles (20 min, Max 2) + add 3rd player mid-session
+    // -> base price + one extra-player fee. The extra-player fee is admin-configurable
+    // per package, so derive the expected amount from the package's own rate.
     if (snooker2.id !== snooker1.id) {
+      const singlesPkg = pkgByCode.get("SNOOKER_SINGLES_20");
+      const singlesBase = Number(singlesPkg.basePrice);
+      const extraRate =
+        Number(singlesPkg.extraPlayerCharge) > 0
+          ? Number(singlesPkg.extraPlayerCharge)
+          : 50;
       const singlesStart = await apiFetch(baseUrl, "/gaming/sessions", {
         method: "POST",
         cookie: staffCookie,
@@ -233,7 +241,7 @@ async function main() {
           gameType: "SNOOKER",
           resourceId: snooker2.id,
           resourceLabel: snooker2.name,
-          packageId: pkgByCode.get("SNOOKER_SINGLES_20").id,
+          packageId: singlesPkg.id,
           tabName: "E2E Singles Extra",
           players: [{ displayName: "S1" }, { displayName: "S2" }],
         },
@@ -265,13 +273,13 @@ async function main() {
         },
       );
       assert.equal(endSingles.status, 200);
-      assert.equal(Number(endSingles.data.bill.total), 150);
+      assert.equal(Number(endSingles.data.bill.total), singlesBase + extraRate);
       const extraFeeItem = endSingles.data.bill.items.find((item) =>
         /Extra player fee/i.test(item.description),
       );
       assert.ok(extraFeeItem, "Expected Extra player fee item on bill");
-      assert.equal(Number(extraFeeItem.unitPrice), 50);
-      assert.equal(Number(extraFeeItem.lineTotal), 50);
+      assert.equal(Number(extraFeeItem.unitPrice), extraRate);
+      assert.equal(Number(extraFeeItem.lineTotal), extraRate);
     }
 
     // Concurrent session on same Snooker table rejected with 409
@@ -543,17 +551,22 @@ async function main() {
     assert.equal(closedTab.data.bill.status, "PAID");
     assert.ok(closedTab.data.bill.closedAt);
 
-    // 6. Reports CSV export (CSV is the only supported format)
-    const csvRes = await apiFetch(
+    // 6. Reports Excel export
+    const excelRes = await apiFetch(
       baseUrl,
-      "/reports/overall/export?period=today&format=csv",
+      "/reports/overall/export?period=today",
       { cookie: adminCookie },
     );
-    assert.equal(csvRes.status, 200);
+    assert.equal(excelRes.status, 200);
+    assert.equal(
+      excelRes.headers.get("content-type"),
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
     assert.ok(
-      csvRes.data.toString().includes("Cafe 147") ||
-        csvRes.data.toString().includes("Bill No"),
-      "Expected CSV report content",
+      excelRes.headers
+        .get("content-disposition")
+        ?.includes(".xlsx"),
+      "Expected an .xlsx download",
     );
 
     console.log("ALL E2E INTEGRATION ASSERTIONS PASSED SUCCESSFULLY!");

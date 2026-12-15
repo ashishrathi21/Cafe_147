@@ -4,11 +4,13 @@ import { api, getErrorMessage } from '../auth/api'
 import { formatDateTime } from '../../lib/format'
 import { ROLE_OPTIONS } from '../../lib/permissions'
 import { ToastBridge } from '../../lib/toast'
+import { useRealtime } from '../../realtime/SocketProvider'
 
 const INITIAL_FORM = { name: '', email: '', password: '', role: 'FRONT_DESK' }
 
 export default function TeamPage() {
   const { user } = useAuth()
+  const { revision } = useRealtime()
   const [users, setUsers] = useState([])
   const [form, setForm] = useState(INITIAL_FORM)
   const [loading, setLoading] = useState(true)
@@ -28,7 +30,7 @@ export default function TeamPage() {
       })
       .catch((requestError) => setError(getErrorMessage(requestError)))
       .finally(() => setLoading(false))
-  }, [])
+  }, [revision])
 
   async function handleCreateUser(event) {
     event.preventDefault()

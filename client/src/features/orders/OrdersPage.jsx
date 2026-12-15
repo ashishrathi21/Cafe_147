@@ -18,6 +18,7 @@ import { useAuth } from "../auth/AuthContext";
 import { isAdminRole } from "../../lib/permissions";
 import { formatCurrency, newIdempotencyKey } from "../../lib/format";
 import { ToastBridge } from "../../lib/toast";
+import { useRealtime } from "../../realtime/SocketProvider";
 import DietMark from "../../components/DietMark";
 
 // Synthetic category pill for the counter-only cigarette stock, which lives
@@ -174,6 +175,7 @@ function CigaretteTile({
 
 export default function OrdersPage() {
   const { user } = useAuth();
+  const { revision } = useRealtime();
   const canManage = isAdminRole(user?.role);
   const [searchParams] = useSearchParams();
   const requestedBillId = searchParams.get("bill") || "";
@@ -244,7 +246,7 @@ export default function OrdersPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [revision]);
 
   function changeQty(product, delta, variant) {
     const key = cartKey(product.id, variant);

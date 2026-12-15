@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext'
 import { api, getErrorMessage } from '../auth/api'
 import { isAdminRole } from '../../lib/permissions'
 import { ToastBridge } from '../../lib/toast'
+import { useRealtime } from '../../realtime/SocketProvider'
 
 const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
 
@@ -14,6 +15,7 @@ function escapeHtml(value = '') {
 
 export default function QrManagementPage() {
   const { user } = useAuth()
+  const { revision } = useRealtime()
   const isAdmin = isAdminRole(user?.role)
   const [tables, setTables] = useState([])
   const [qrMap, setQrMap] = useState({})
@@ -54,7 +56,7 @@ export default function QrManagementPage() {
 
   useEffect(() => {
     Promise.resolve().then(loadTables)
-  }, [loadTables])
+  }, [loadTables, revision])
 
   function downloadSingleQr(table) {
     const entry = qrMap[table.id]

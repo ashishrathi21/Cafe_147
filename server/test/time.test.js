@@ -37,7 +37,9 @@ test('today and yesterday report periods use the configured business cutoff', ()
 
 test('week, month, and year periods start at the expected IST business dates', () => {
   const now = new Date('2026-06-09T18:31:00.000Z')
-  assert.equal(getBusinessPeriodBounds('week', { now, cutoffHour: 5 }).start.toISOString(), '2026-06-07T23:30:00.000Z')
+  // Week is the trailing seven business days (today inclusive): 2026-06-09 back to 2026-06-03.
+  assert.equal(getBusinessPeriodBounds('week', { now, cutoffHour: 5 }).start.toISOString(), '2026-06-02T23:30:00.000Z')
+  assert.equal(getBusinessPeriodBounds('week', { now, cutoffHour: 5 }).end.toISOString(), '2026-06-09T23:29:59.999Z')
   assert.equal(getBusinessPeriodBounds('month', { now, cutoffHour: 5 }).start.toISOString(), '2026-05-31T23:30:00.000Z')
   assert.equal(getBusinessPeriodBounds('year', { now, cutoffHour: 5 }).start.toISOString(), '2025-12-31T23:30:00.000Z')
 })

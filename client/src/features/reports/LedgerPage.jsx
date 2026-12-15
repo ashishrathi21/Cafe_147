@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { api, getErrorMessage } from '../auth/api'
 import { formatCurrency, formatDateTime, methodBadgeClass, statusBadgeClass } from '../../lib/format'
 import { ToastBridge } from '../../lib/toast'
+import { useRealtime } from '../../realtime/SocketProvider'
 
 const CATEGORY_FILTERS = [
   ['ALL', 'All'],
@@ -15,7 +16,7 @@ const CATEGORY_FILTERS = [
 
 const PERIODS = [
   ['today', 'Today'],
-  ['week', 'Week'],
+  ['week', '7 Days'],
   ['month', 'Month'],
   ['year', 'Year'],
   ['custom', 'Custom'],
@@ -30,6 +31,7 @@ const REPORT_CATEGORY = {
 }
 
 export default function LedgerPage() {
+  const { revision } = useRealtime()
   const [period, setPeriod] = useState('today')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
@@ -77,18 +79,18 @@ export default function LedgerPage() {
     return () => {
       active = false
     }
-  }, [period, from, to, methodFilter, statusFilter, tableFilter, search])
+  }, [period, from, to, methodFilter, statusFilter, tableFilter, search, revision])
 
   const rows = useMemo(() => (ledger?.rows || []).filter(
     (row) => category === 'ALL' || row.categoryType === category,
   ), [category, ledger])
 
-  async function download(format) {
+  async function download() {
     setError('')
-    setDownloading(format)
+    setDownloading(true)
     try {
       const reportCategory = REPORT_CATEGORY[category] || 'overall'
-      const params = new URLSearchParams({ period, format })
+      const params = new URLSearchParams({ period })
       if (period === 'custom') {
         params.set('from', from)
         params.set('to', to)
@@ -101,7 +103,7 @@ export default function LedgerPage() {
       const url = window.URL.createObjectURL(response.data)
       const link = document.createElement('a')
       link.href = url
-      link.download = `cafe147-ledger-${reportCategory}.${format}`
+      link.download = `cafe147-ledger-${reportCategory}.xlsx`
       document.body.appendChild(link)
       link.click()
       link.remove()
@@ -114,6 +116,26 @@ export default function LedgerPage() {
   }
 
   const totals = ledger?.paymentTotals || {}
+  // When a single category is selected, show that category's own figures with
+  // the same attributes as the overall business (sales, Cash/UPI/Card,
+  // outstanding) instead of the whole-business totals.
+  const categorySummary = category === 'ALL' ? null : ledger?.categorySummary?.[category]
+  const cards = categorySummary
+    ? [
+        ['Total Sales', categorySummary.sales, 'text-white'],
+        ['Cash', categorySummary.cash, 'text-emerald-400'],
+        ['UPI', categorySummary.upi, 'text-blue-400'],
+        ['Credit Card', categorySummary.card, 'text-fuchsia-400'],
+        ['Outstanding', categorySummary.outstanding, 'text-rose-400'],
+      ]
+    : [
+        ['Total Sales', ledger?.totalSales, 'text-white'],
+        ['Cash', totals.CASH, 'text-emerald-400'],
+        ['UPI', totals.UPI, 'text-blue-400'],
+        ['Credit Card', totals.CREDIT_CARD, 'text-fuchsia-400'],
+        ['Outstanding', ledger?.outstanding, 'text-rose-400'],
+      ]
+  const activeCategoryLabel = CATEGORY_FILTERS.find(([key]) => key === category)?.[1]
 
   return (
     <div className="space-y-6">
@@ -128,10 +150,10 @@ export default function LedgerPage() {
           <button
             className="inline-flex items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
             disabled={Boolean(downloading)}
-            onClick={() => download('csv')}
+            onClick={download}
             type="button"
           >
-            <Download size={16} /> {downloading === 'csv' ? 'Preparing…' : 'CSV'}
+            <Download size={16} /> {downloading ? 'Preparing…' : 'Excel'}
           </button>
         </div>
       </header>
@@ -222,15 +244,11 @@ export default function LedgerPage() {
       </section>
 
       <section className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-        {[
-          ['Total Sales', ledger?.totalSales, 'text-white'],
-          ['Cash', totals.CASH, 'text-emerald-400'],
-          ['UPI', totals.UPI, 'text-blue-400'],
-          ['Credit Card', totals.CREDIT_CARD, 'text-fuchsia-400'],
-          ['Outstanding', ledger?.outstanding, 'text-rose-400'],
-        ].map(([label, val, color]) => (
+        {cards.map(([label, val, color]) => (
           <div key={label} className="rounded-2xl border border-slate-800 bg-[#131820] p-4">
-            <p className="text-xs text-slate-400">{label}</p>
+            <p className="text-xs text-slate-400">
+              {categorySummary ? `${activeCategoryLabel} ${label}` : label}
+            </p>
             <p className={`mt-1 text-lg font-bold ${color}`}>{formatCurrency(val || 0)}</p>
           </div>
         ))}

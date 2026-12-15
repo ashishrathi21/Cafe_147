@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import { io } from 'socket.io-client'
 import { toast } from '../lib/toast'
 import { useAuth } from '../features/auth/AuthContext'
-import { advanceApiDataRevision } from '../lib/queryClient'
+import { advanceApiDataRevision, subscribeApiDataRevision } from '../lib/queryClient'
 import { formatCurrency } from '../lib/format'
 
 const SocketContext = createContext({ revision: 0, socket: null })
@@ -33,6 +33,12 @@ export function SocketProvider({ children }) {
   const [socket, setSocket] = useState(null)
   const socketRef = useRef(null)
 
+  // Every advanceApiDataRevision() — from a local mutation or a socket echo —
+  // bumps this counter so mounted screens refetch immediately.
+  useEffect(() => subscribeApiDataRevision(() => {
+    setRevision((value) => value + 1)
+  }), [])
+
   useEffect(() => {
     let active = true
     if (!user) {
@@ -55,9 +61,10 @@ export function SocketProvider({ children }) {
       if (active) setSocket(connection)
     })
 
+    // Server-side changes arrive here; advanceApiDataRevision() fans the
+    // refresh out to every subscribed screen via the listener above.
     function bump() {
       advanceApiDataRevision()
-      setRevision((value) => value + 1)
     }
 
     connection.on('data:changed', bump)
